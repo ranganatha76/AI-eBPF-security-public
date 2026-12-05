@@ -1,0 +1,752 @@
+# System Architecture & Security Design
+
+## 1. Why Kernel-Level Guardrails?
+
+Prompt classifiers, regex filters, and framework callbacks see the prompts, responses, and tool calls routed through them. An autonomous agent can also invoke a shell, start a helper process, open files, or make API calls. An instruction hidden in a webpage or tool response can induce those actions, and a helper process can make its own system calls outside the framework's visibility.
+
+The guardrail puts two decisions in the Linux kernel. For an enrolled process and its tracked descendants, BPF LSM checks file access against a built-in filename rule and operator-defined protected files and directories. It also checks IPv4 and IPv6 destinations against the enrollment's network policy. Managed hooks use cgroup membership. Process tracepoints capture lineage and maintain the standalone PID policy. OpenSSL uprobes add a separate audit path that samples data before TLS encryption. [Linux BPF LSM documentation](https://docs.kernel.org/bpf/prog_lsm.html)
+
+The [security layers](#3-security-layers) describe what the workload controls cover. [Enterprise hardening](#4-self-protection--enterprise-hardening) describes how the guardrail and its release artifacts are protected.
+
+## 2. End-to-End System Overview
+
+```mermaid
+flowchart TD
+    subgraph user["User space"]
+        agent["Python agent and child tools"]
+        loader["Managed mode: privileged BPF loader"]
+        subgraph daemon["Policy and audit worker"]
+            registration["Peer authentication and DNS resolution"]
+            audit["Event decoder, DLP scanner, and alert log"]
+            recorder["Layer 5 recorder and signer"]
+        end
+        receipt["Signed execution receipt"]
+    end
+    subgraph kernel["Linux kernel"]
+        lineage["Fork, exec, and exit tracepoints"]
+        maps["Cgroup or PID policy, DNS addresses, and service rules"]
+        lsm["File, mapping, connect, and send LSM hooks"]
+        sensitivity["Sensitivity labels and IPv4/IPv6 receiver rules"]
+        file_io["Regular-file read and write probes"]
+        tls["Optional OpenSSL uprobes"]
+        events["events ring buffer"]
+    end
+    agent -->|SDK registration over Unix socket| registration
+    agent -->|Application evidence over Unix socket| registration
+    loader -->|Attach programs and retain links| lsm
+    loader -->|Pass registration socket and runtime map descriptors| registration
+    registration -->|Install policy for the cgroup or root TGID| maps
+    agent -->|Process creation, exec, and exit| lineage
+    agent -->|File opens, reads, mappings, connects, and sends| lsm
+    agent -->|File reads and writes| file_io
+    agent -->|OpenSSL writes| tls
+    lineage -->|Maintain PID policy in standalone mode| maps
+    maps -->|Read process policy| lsm
+    lsm <-->|Read labels and mark enrollments| sensitivity
+    maps -->|Check process enrollment| tls
+    lineage -->|Process events| events
+    lsm -->|Policy decisions| events
+    file_io -->|Transfer counts and file identity| events
+    tls -->|Bounded plaintext samples| events
+    events -->|Read records| audit
+    audit -->|Decoded events and redacted TLS findings| recorder
+    registration -->|Application evidence and agent exit| recorder
+    recorder -->|Sign at completion| receipt
+```
+
+1. **Start the daemon.** In managed mode, the privileged loader attaches the kernel hooks and any enabled OpenSSL probes. The non-root worker opens the event reader and receipt storage before signaling readiness. [Daemon startup](internal/daemon/run_linux.go), [BPF loader](internal/kernel/kernel_linux.go)
+2. **Enroll the agent before it starts tools.** The SDK sends `pid`, a positive `session_id`, and `allowed_domains` over the group-restricted `/run/agent-guardrail/agent.sock`. The daemon checks the PID against `SO_PEERCRED` and obtains a process file descriptor (`pidfd`) to check liveness and detect exit. The daemon checks the kernel-reported UID against a root-managed policy of approved destinations. Managed mode requires `SO_PEERPIDFD`; standalone mode can fall back to `pidfd_open`. The SDK checks the daemon's peer UID, which defaults to root. [Registration server](internal/registration/server_linux.go), [Peer credentials](internal/registration/peer_linux.go), [Python SDK](guardrail_sdk.py)
+3. **Install the policy.** The daemon resolves requested hosts to IPv4 and IPv6 addresses, assigns a unique `policy_id`, and writes the address and optional service allowlists before publishing the cgroup policy in managed mode or the root entry in `tracked_pids` in standalone mode. The SDK proceeds when it receives `{"status":"protected"}`. [DNS resolver](internal/policy/resolve.go), [Map updates](internal/kernel/policy_linux.go)
+4. **Enforce and audit.** The kernel makes file and connection decisions in the calling path. The ring buffer carries process events, file and network observations, and TLS samples to the daemon. The daemon decodes the events, scans TLS samples in memory, and writes alerts to its log. [Kernel hooks](bpf/guardrail.bpf.c), [Event decoder](internal/audit/event.go)
+5. **Seal a receipt.** The daemon groups observations and SDK submissions by enrollment. When the agent exits, it writes the signed timeline to private storage. [Receipt recorder](internal/receipt/recorder.go)
+
+| BPF map | Type and capacity | Contents |
+| --- | --- | --- |
+| `managed_cgroups` | `BPF_MAP_TYPE_HASH`, 1,024 entries | Cgroup ID → enrollment policy in managed mode |
+| `tracked_pids` | `BPF_MAP_TYPE_HASH`, 10,240 entries | Host thread group ID (`TGID`) → enrollment policy in standalone mode |
+| `allowed_egress` | `BPF_MAP_TYPE_HASH`, 4,096 entries | `{policy_id, address family, 16-byte address}` → `1` |
+| `allowed_services` | `BPF_MAP_TYPE_HASH`, 10,240 entries | Policy ID → up to 16 approved TCP or UDP port entries |
+| `recordings` | `BPF_MAP_TYPE_HASH`, 10,240 entries | Policy ID → root PID, root exit time, and separate event drop and PID tracking failure counters |
+| `events` | `BPF_MAP_TYPE_RINGBUF`, 4 MiB | Fixed-size process events, file observations, dual-stack connection decisions, and TLS samples |
+
+`session_id` is the client-chosen label shown in logs. `policy_id` is the daemon-assigned identifier used for enforcement and recording. Separate registrations can share a session label and still have independent allowlists and receipts. [BPF map definitions](bpf/guardrail.bpf.c), [Event and recording maps](bpf/events.bpf.h), [Policy ID allocation](internal/registration/server_linux.go)
+
+## 3. Security Layers
+
+### What the layers address
+
+| Layer | Risk addressed | Implemented control and boundary |
+| --- | --- | --- |
+| [1. Process containment](#layer-1-process-tree-and-subshell-containment) | An agent's shell or helper process can act outside the AI framework. | Managed hooks look up the enrolled cgroup directly. Standalone mode tracks process lineage by PID. The SDK, single-server launcher, or Kubernetes OCI hook enrolls the workload before application tools run. Managed mode covers the configured nondelegated workload cgroup. |
+| [2. Filesystem DLP](#layer-2-deterministic-filesystem-data-loss-prevention) | An agent can read or change credentials and other sensitive files using its ordinary Linux permissions. | Blocks filenames ending in `.env` and operator-protected files or directory trees. Managed mode also checks the basename rule on covered I/O and mappings. Access already granted through a memory mapping is outside this control. |
+| [3. Network egress](#layer-3-intent-bound-network-egress-control) | An enrolled workload can connect or send to unexpected services. | The UID authorization policy limits which destinations an agent can request. Covered IPv4 and IPv6 operations check the DNS snapshot or allowed IP literals. Managed sends include explicit UDP destinations and existing sockets. Optional TCP and UDP service rules restrict ports. The IP check cannot distinguish hostnames sharing an IP. |
+| [4. TLS audit](#layer-4-pre-encryption-https-payload-inspection) | Sensitive content can be handed to TLS even on a permitted connection. | Redacted audit findings come from up to 512 bytes per supported OpenSSL write. Sampling is optional. The finding does not determine whether the write completed, and other TLS implementations and split or unsampled content can escape observation. |
+| [5. Signed receipts](#layer-5-signed-execution-receipts-and-replay) | Reviewers need an integrity-checked record of what happened during a run. | Ed25519 receipts sign recorded kernel events, application reports, enrollment details, and coverage counters. A trusted public key verifies integrity. Missing events and self-reported application claims remain evidence boundaries. |
+| [6. Sensitivity-based egress](#layer-6-sensitivity-based-egress-control) | An approved destination may be inappropriate after a workload reads sensitive data. | Operator file and source labels accumulate for the enrollment. Covered IPv4 and IPv6 receivers must permit all held labels. The rule governs the enrollment and does not track the exact bytes from a file into a request. |
+| [7. Accelerator controls](#layer-7-multi-vendor-accelerator-access-and-runtime-audit) | A workload can attempt to access another device or exceed expected accelerator usage. | Enforces covered device access and audits selected vendor runtime calls. Configured responses can quarantine and terminate a managed workload. Hard quotas and hardware erasure depend on the accelerator platform. |
+| [8. Vulnerability indicators](#layer-8-runtime-vulnerability-indicators) | Security teams need to identify and investigate risky runtime behavior. | Optional detection covers 12 scenario categories using kernel signals, application metadata, or timing correlations. Findings can be reviewed in a signed receipt with optional local model triage. Some categories require application adapters, and an indicator alone does not establish exploitation. |
+
+Follow one Python agent through the guardrail layers. Its task is to send a status update to `api.example.com`. The agent uses an AI model to help decide what to do, and it can run other programs as tools. The guardrail needs to recognize both the agent and the programs it starts.
+
+Before running tools, the agent uses the **SDK**, a helper in its Python code, to enroll with the **daemon**, the Go program running in the background. The **kernel** is the part of Linux that manages processes, files, and network connections. **eBPF** lets the guardrail load small, checked programs into the kernel. A **hook** is a point where Linux can run one of those programs. The guardrail uses **BPF maps** as lookup tables shared by the kernel and daemon. It uses a **ring buffer**, a fixed-size queue in memory, to pass event records back to the daemon for logging.
+
+### Layer 1. Process Tree and Subshell Containment
+
+A **process** is a running instance of a program. Linux gives it a process ID, or **PID**. The example involves three processes. The Python agent starts a command shell, which runs commands. That shell starts `cat`, which reads and displays files. The agent is the parent of the shell, and the shell is the parent of `cat`. Those relationships form the **process tree**. A **subshell** is a shell started by another program to run commands.
+
+The file and network hooks make decisions about whichever process asks Linux to do something. If `cat` asks to open a file, the kernel sees `cat` as the caller. In managed mode, hooks select the policy by cgroup membership. A child inherits that membership at fork and needs no PID policy entry. The walk-through below shows the standalone PID fallback.
+
+```text
+Enrolled agent (TGID 1000)       tracked_pids[1000] = {777, 42}
+    │
+    ├─ New thread               Shares TGID 1000 and its existing entry
+    │
+    └─ New shell (TGID 1001)    Fork hook copies {777, 42} before wakeup
+         │
+         └─ Tool (TGID 1002)    Fork hook copies the same policy again
+
+Last thread exits in a group  ──► Exit hook removes that group's entry
+```
+
+1. **Record the first process.** The agent is the root of this process tree. At enrollment, the daemon puts `{session_id: 777, policy_id: 42}` in `tracked_pids` under `1000`, the process's ID as seen by the host. A process may have several threads, which are separate paths of execution within the same program. They share a **thread group ID (TGID)**, the process-level number the guardrail uses as its lookup key.
+2. **Copy the policy when a child starts.** Linux provides a **tracepoint**, a named point that reports a kernel event, when it creates a child. The guardrail hook `tp_btf/sched_process_fork` reads the parent and child TGIDs from Linux's task records. It finds the parent's entry and copies the session and policy IDs under the child's new TGID if the map has room. This happens before Linux schedules the child to run. Starting another thread leaves the existing process entry in use. [Lineage hook](bpf/guardrail.bpf.c#L92-L109), [Linux fork implementation, v6.12](https://github.com/torvalds/linux/blob/v6.12/kernel/fork.c#L2622-L2652)
+3. **Follow the next tool through the tree.** The shell at `1001` inherits policy `42`. When it starts `cat` at `1002`, the same lookup and copy happen again. If a tracked process replaces its running program with another executable through `exec`, the process keeps its identity for these checks.
+4. **Remove entries after exit.** Linux recycles process IDs. `tp_btf/sched_process_exit` removes a TGID entry when its last thread exits, so normal cleanup happens before the ID is reused. The daemon also checks the original agent's `pidfd`, a handle tied to that process, once per second. After the agent exits, the daemon removes its network allowlist. Any surviving tracked children still have file protection, and their future non-loopback IPv4 and IPv6 connections are denied once the allowlist is removed. [Exit hook](bpf/guardrail.bpf.c#L111-L119), [Registration cleanup](internal/registration/server_linux.go)
+
+### Layer 2. Deterministic Filesystem Data Loss Prevention
+
+#### Example. The agent tries to read `.env`
+
+Suppose your Linux account owns a `.env` file that contains an API key, and your file permissions let you read it. The AI agent runs under the same account. If the agent starts `cat`, a tool that displays files, Layer 1 tracks `cat` as a child of the agent. Linux can then apply the guardrail to that `cat` process even though it runs as the file's owner.
+
+1. **`cat` asks Linux to open `.env`.** A successful open would give `cat` a **file descriptor**, a numbered handle it could use to read the contents.
+2. **The ordinary permission check passes.** `cat` is running under your account, and your account has permission to read the file.
+3. **The guardrail checks the process and the filename.** This `cat` belongs to the tracked agent, and the filename ends in `.env`. Linux denies the open.
+4. **`cat` reports `Operation not permitted`.** Linux returns the error before giving `cat` a usable file descriptor for this open.
+
+The built-in rule is deterministic. It checks whether the caller is covered by an enrollment and whether the resolved basename ends in the case-sensitive suffix `.env`. The demo uses this suffix because environment files often contain credentials and a fixed rule keeps the example easy to reproduce. A filename such as `notes.txt` does not match the built-in suffix rule, but an operator can still protect that file explicitly.
+
+#### Protect other files and directories
+
+Load an operator policy with `-sensitivity-policy /etc/agent-guardrail/sensitivity.json`. Each entry in `paths` uses an absolute path. Set `deny_access` when the workload should have no covered access to the file or directory. Use `tags` without `deny_access` when the workload needs to read the data and its egress should be restricted.
+
+```json
+{
+  "paths": [
+    {"path": "/home/agent/.ssh/id_ed25519", "deny_access": true},
+    {"path": "/var/lib/myapp/secrets", "deny_access": true},
+    {"path": "/srv/reports/customers.csv", "tags": ["customer_info"]}
+  ],
+  "trusted_receivers": [
+    {"cidr": "2001:db8::10/128", "tags": ["customer_info"]}
+  ]
+}
+```
+
+The first two entries deny covered file opens, file I/O, and file-backed mappings in enrolled workloads. The third entry allows a read if other rules permit it and adds the `customer_info` label to the enrollment. Later covered sends require a receiver that permits every label the enrollment holds, as well as permission under Layer 3. The receiver entry alone does not add that address to the enrollment's network allowlist.
+
+The loader resolves the configured paths at startup and pins their file identities. An explicit file rule follows the same inode across renames and hard links. A replacement at the same path has a new identity, so reload the policy to protect it unless a matching directory rule already covers it. Directory rules inspect up to 32 ancestors in the resolved file's directory tree. The guardrail does not scan local files and decide which ones are secrets. [Policy loader](internal/sensitivity/policy_linux.go), [Filesystem hooks](bpf/sensitivity.bpf.h), [Layer 6](#layer-6-sensitivity-based-egress-control)
+
+#### Where Linux applies the rule
+
+In the diagram, `openat()` is the request to open the file. `lsm/file_open` is the point where Linux runs the guardrail's check. Linux denies the open even if the Go daemon is still waiting to read the alert.
+
+```text
+┌─ USER SPACE · TRACKED CHILD ───────────────────────────────────────────────────────┐
+│ 1. cat requests openat(".env", O_RDONLY).                                          │
+└────────────────────────────────────────────────────────────────────────────────────┘
+                                           │
+                                           ▼
+┌─ LINUX KERNEL · FILE OPEN ─────────────────────────────────────────────────────────┐
+│ 2. Linux reserves an fd number. The VFS resolves the target and checks access.     │
+│    The Linux user running cat owns the file, so these checks pass.                 │
+│                                                                                    │
+│ 3. security_file_open() calls the BPF LSM hook lsm/file_open.                      │
+│    • The caller's cgroup or standalone TGID selects the policy.                    │
+│    • The resolved basename in struct file ends in .env.                            │
+│                                                                                    │
+│ 4. The hook returns -EPERM. It emits FILE BLOCKED if the event buffer has room.    │
+│    Linux releases the reserved fd slot without installing the opened file.         │
+└────────────────────────────────────────────────────────────────────────────────────┘
+                                           │
+                                           ▼
+┌─ USER SPACE · OPEN DENIED ─────────────────────────────────────────────────────────┐
+│ 5. openat() returns -1 with errno = EPERM. The child receives no file descriptor.  │
+│    cat reports "Operation not permitted".                                          │
+└────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+1. **Find the file and identify the caller.** `openat()` is the system call, or request to the kernel, shown in the diagram. The **Virtual File System (VFS)** is Linux's common interface for resolving paths and opening files. Once it has resolved this existing file and checked access, `security_file_open()` calls the **Linux Security Module (LSM)** hook. The attached eBPF program selects the caller's policy by cgroup in managed mode or by host TGID in standalone mode. It preserves an earlier BPF LSM denial. The guardrail adds file restrictions when it finds an enrollment. [Linux VFS open path, v6.12](https://github.com/torvalds/linux/blob/v6.12/fs/namei.c#L3730-L3779), [Linux BPF LSM documentation](https://docs.kernel.org/bpf/prog_lsm.html), [File-open hook](bpf/guardrail.bpf.c#L121-L154)
+2. **Check the name the kernel resolved.** The **basename** is the last part of the pathname, such as `production.env` in `/app/production.env`. Linux holds that name in a directory entry, called a `dentry`, referenced by its `struct file` record. The program retrieves the name's location and length with `BPF_CORE_READ()` and reads the last four bytes with `bpf_probe_read_kernel()`. For names from 4 to 255 bytes, `.env` and `production.env` both match. The comparison is case-sensitive. The event’s path field is a separate copy for logging, so a shortened log name does not affect the decision. [Suffix check and event capture](bpf/guardrail.bpf.c#L133-L150)
+3. **Return the error as part of the open.** A match returns `-EPERM` from the kernel hook for both read and write opens that reach it. Linux may already have reserved a descriptor number. On denial it releases that reservation without installing the file. The program receives `EPERM`, which `cat` prints as `Operation not permitted`. The kernel makes that decision immediately, even when the event queue is full or the Go daemon has yet to read the event. [Kernel hook and cleanup, v6.12](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L907-L965), [Descriptor reservation and installation, v6.12](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L1399-L1425)
+
+**Coverage.** Managed mode rechecks the built-in suffix on covered file I/O and mapping operations. Configured `deny_access` rules cover these operations in both managed and standalone mode. A symbolic link is a reference to another path. A normal open follows it to the target, so a target named `.env` still matches. A hard link is a second name for the same file object, or **inode**. A rule that follows the file across its names needs to check that identity. The standalone basename rule checks new opens. File contents already mapped into memory remain outside these checks. Metadata-only `O_PATH` handles also fall outside it. Those handles provide a path reference without direct access to read file contents. [Linux pathname resolution, v6.12](https://github.com/torvalds/linux/blob/v6.12/fs/namei.c#L3709-L3779), [Linux `O_PATH` handling, v6.12](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L907-L926)
+
+### Layer 3. Intent-Bound Network Egress Control
+
+#### Example. The agent tries to connect to another server
+
+**Egress** means network traffic going out. Suppose the agent needs to send a status update to `api.example.com`. Your machine may be able to connect to many servers. The agent declares the status server as the destination it needs, and the guardrail ties the session's network policy to that declaration. That is what **intent-bound** means here.
+
+1. **The agent declares an approved name when it enrolls.** It lists `api.example.com` in `allowed_domains`. A name like this is called a **hostname**.
+2. **The daemon looks up the server's address.** It uses the **Domain Name System (DNS)** to look up the hostname. In this example it gets `192.0.2.10`, an IPv4 address. The daemon saves that address in the session's **allowlist**, the list of approved addresses for this check.
+3. **A tool started by the agent asks to connect somewhere else.** It calls `connect()` with `192.0.2.20:443`. The tool inherits the agent's policy, so Linux checks this address against the same list the daemon installed at enrollment.
+4. **Linux refuses the connection.** The approved address is `192.0.2.10`. The tool requested `192.0.2.20`, which is absent from the list. `connect()` returns `Operation not permitted` before Linux sends the first TCP setup packet for that attempt.
+
+If the tracked tool asks to connect to `192.0.2.10`, the guardrail lets the request continue. The connection can then succeed if the server is reachable and other network rules permit it.
+
+The connection hook checks the destination when the agent calls `connect()`. Managed workloads also recheck covered sends, even when the socket was opened before enrollment.
+
+The SDK requests destinations through `allowed_domains`. The operator controls the outer limit per UID in the registration policy. An optional `allowed_services` list adds up to 16 TCP or UDP port restrictions for that UID. For example, `[{"protocol":"tcp","port":443}]` permits covered HTTPS connections and sends only when the destination also passes the IP rule. This list applies across the enrollment's approved addresses. If agents use a local DNS stub and services are restricted, account for the resolver's TCP or UDP port in the policy. [Registration policy](internal/registration/authorization_linux.go), [Setup example](README.md#build-and-run)
+
+#### Where Linux applies the rule
+
+A **socket** is a kernel object a program uses to communicate. `connect()` asks Linux to set up the connection on that socket. The **port** in `192.0.2.20:443` is `443`, the number commonly used for HTTPS. In the diagram, `lsm/socket_connect` is where Linux runs the guardrail before TCP sends its first setup packet, called a **SYN**.
+
+```text
+┌─ USER SPACE · SDK AND GO DAEMON ───────┐   ┌─ USER SPACE · TRACKED TOOL ───────────┐
+│ 1. Enroll with session label 777.      │   │ 3. Call connect() on a TCP socket.    │
+│    Declare ["api.example.com"].        │   │    The sockaddr_in contains           │
+│ 2. Resolve to 192.0.2.10.              │   │    destination 192.0.2.20:443.        │
+│    Assign policy ID 42.                │   │                                       │
+└────────────────────────────────────────┘   └───────────────────────────────────────┘
+                     │                                           │
+                     ▼                                           ▼
+┌─ LINUX KERNEL · POLICY MAP AND CONNECT HOOK ───────────────────────────────────────┐
+│ Enrollment writes allowed_egress[{42, 192.0.2.10}] = 1 before tracking starts.     │
+│                                                                                    │
+│ 4. security_socket_connect() calls the BPF LSM hook lsm/socket_connect.            │
+│    • The caller's managed cgroup or standalone TGID selects policy ID 42.                     │
+│    • Loopback passes the address check. Service rules can still restrict it.   │
+│    • The key {42, 192.0.2.20} is absent. The port is used for the event only.      │
+│                                                                                    │
+│ 5. The hook returns -EPERM before TCP starts. No SYN is sent for this attempt.     │
+└────────────────────────────────────────────────────────────────────────────────────┘
+                                           │
+                                           ▼
+┌─ USER SPACE · CONNECT DENIED ──────────────────────────────────────────────────────┐
+│ 6. connect() returns -1 with errno = EPERM.                                        │
+└────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+The addresses are illustrative. Each registration accepts up to 16 hostnames or IP literals and 64 distinct IPv4 or IPv6 addresses. An unresolved hostname fails the registration. [Hostname resolver](internal/policy/resolve.go)
+
+1. **Save the approved addresses.** The daemon uses the host's name resolver through `LookupNetIP(..., "ip", host)` and removes duplicate answers. It writes a family-tagged address key to `allowed_egress` before marking the agent as tracked. Go and the kernel program store address bytes in network byte order, the standard ordering used for network addresses. Policy ID `42` identifies this registration. Session label `777` is the value the reader sees in alerts, and two registrations can share that label while keeping separate allowlists. [Hostname resolver](internal/policy/resolve.go), [Allowlist installation](internal/kernel/policy_linux.go), [Registration server](internal/registration/server_linux.go)
+2. **Compare the requested address.** During `connect()`, `lsm/socket_connect` selects policy by the caller’s cgroup in managed mode or by its TGID in standalone mode. It preserves any earlier BPF LSM denial and checks valid `AF_INET` and `AF_INET6` addresses. A request to `192.0.2.10` has a matching entry and can continue to normal connection setup; an unlisted address is denied. IPv4 and IPv6 loopback addresses are allowed independently of the map. An optional operator service policy also restricts TCP and UDP ports, including loopback. The port is recorded in denial events. [Socket-connect hook](bpf/guardrail.bpf.c#L156-L189)
+3. **Stop a denied connection before the handshake.** A TCP connection starts with a handshake, a short exchange of setup packets. The first packet is a **SYN**. Linux calls `security_socket_connect()` before it calls the TCP code that starts this exchange. When the guardrail returns `-EPERM`, the tool sees `Operation not permitted` and that attempt sends no SYN. The guardrail attempts to queue `[EGRESS BLOCKED]` for logging. Earlier operations, such as a separate DNS lookup, can already have happened. [Linux connect implementation, v6.12](https://github.com/torvalds/linux/blob/v6.12/net/socket.c#L1935-L1969), [Linux IPv4 TCP connect, v6.12](https://github.com/torvalds/linux/blob/v6.12/net/ipv4/tcp_ipv4.c#L277-L324)
+
+**Coverage.** DNS answers are fixed at enrollment. Managed workloads and enrollments with a service policy also check covered IP sends, including explicit UDP destinations and existing sockets. An egress gateway is needed for hostname-level authorization on shared IPs.
+
+| Production concern | Proposed control |
+| --- | --- |
+| DNS and CDN address changes | Refresh approved names through a trusted resolver that exposes record TTLs. Publish replacement address sets consistently, expire stale entries, and define behavior when the resolver is unavailable. Keep updates tied to the declared policy and authenticated resolver path. Packet observations can provide diagnostics. [DNS resource record TTL](https://www.rfc-editor.org/rfc/rfc1035.html#section-3.2.1) |
+| Hostname-level policy on shared IPs | Use an approved egress proxy or equivalent control that can authorize the destination hostname. Apply port restrictions there or extend the address key when a workload requires an IP-and-port policy. |
+| DNS policy | Layer 3 checks covered sends in managed mode. If DNS is required, combine resolver-only transport access with a resolver policy for permitted query domains. [Linux send-time LSM hook, v6.12](https://github.com/torvalds/linux/blob/v6.12/net/socket.c#L688-L730), [Enterprise enforcement coverage](#pillar-3-enforcement-coverage-and-tamper-resistance) |
+
+### Layer 4. Pre-Encryption HTTPS Payload Inspection
+
+#### Example. The agent sends a status update over HTTPS
+
+Suppose the agent connects to the approved status server and prepares a message that says `Backup complete`. A message to an approved server can still contain sensitive information. This example uses a synthetic `AWS_SECRET` marker to show what happens when the scanner finds a match.
+
+1. **The agent prepares the message.** At this point it is **plaintext**, the original bytes before encryption.
+2. **The agent hands the bytes to OpenSSL.** OpenSSL is the software library that handles **Transport Layer Security (TLS)**, the protocol that protects the HTTPS request in transit. The application calls `SSL_write()` or `SSL_write_ex()` to ask OpenSSL to send the bytes on the connection.
+3. **The guardrail takes a small sample before encryption.** At the start of a monitored call, it copies up to the first 512 bytes into a queue in memory for the daemon to read.
+4. **The daemon can report a match while OpenSSL continues the write.** If the sample contains the synthetic marker, the scanner can log `Pattern=AWS_SECRET`, leaving the message contents out of the log. OpenSSL continues processing the write independently of that alert.
+
+The probes are enabled by default. Start the loader with `-tls-audit=false` to disable OpenSSL sampling while leaving kernel policy checks and signed receipts active. The SDK can still submit application evidence, so use sanitized inputs when creating receipts. [Application evidence](README.md#application-evidence-and-offline-mcp-replay)
+
+#### Where the guardrail observes the message
+
+In the diagram, the **uprobe** is what lets Linux run the guardrail when a function in OpenSSL starts. The left branch shows OpenSSL continuing the attempt. The right branch shows the daemon reading its own copy of the sample. An alert tells you what the program handed to OpenSSL, while the write's result comes from OpenSSL itself. The application still sets up TLS and verifies the server under its own trust configuration. [Linux uprobe documentation](https://docs.kernel.org/trace/uprobetracer.html), [OpenSSL write API](https://docs.openssl.org/3.5/man3/SSL_write/)
+
+```text
+┌─ USER SPACE · APPLICATION USING THE ATTACHED OPENSSL OBJECT ───────────────────────┐
+│ 1. Prepare plaintext application data, such as an HTTP request.                    │
+│ 2. Call SSL_write(ssl, buf, num) or SSL_write_ex(ssl, buf, num, &written).         │
+└────────────────────────────────────────────────────────────────────────────────────┘
+                                           │
+                                           ▼
+┌─ LINUX KERNEL · OPENSSL ENTRY UPROBE ──────────────────────────────────────────────┐
+│ 3. The function-entry probe looks up the caller's host TGID in tracked_pids.       │
+│ 4. Read the pointer and length from the architecture's argument registers.         │
+│    • amd64 uses RSI and RDX. Arm64 uses X1 and X2.                                 │
+│ 5. For a tracked caller, bpf_probe_read_user() copies up to 512 bytes.             │
+│    On success, submit the sample to the events ring buffer.                        │
+└────────────────────────────────────────────────────────────────────────────────────┘
+                     │                                           │
+                     ▼                                           ▼
+┌─ USER SPACE · OPENSSL ─────────────────┐   ┌─ USER SPACE · GO DAEMON ──────────────┐
+│ 6a. Resume the attempted write.        │   │ 6b. Read the sample asynchronously.   │
+│     Encrypt data for transmission      │   │     Log a DLP pattern label or a      │
+│     and return the write status        │   │     recognized HTTP/1.x method.       │
+│     to the application.                │   │     Audit is observational.           │
+└────────────────────────────────────────┘   └───────────────────────────────────────┘
+```
+
+1. **Find the write functions in the library the agent uses.** The daemon looks for the OpenSSL shared library `libssl.so.3` or `libssl.so.1.1`. An operator can choose a specific file with `-libssl`. The loader finds the positions of the `SSL_write` and `SSL_write_ex` functions in that file, using the Linux executable format called **ELF**. Linux sets the probes at those positions when the library is loaded into memory. On x86 the probe uses the `int3` breakpoint instruction. [cilium/ebpf symbol resolution](https://github.com/cilium/ebpf/blob/v0.16.0/link/uprobe.go), [Linux x86 uprobe breakpoint](https://github.com/torvalds/linux/blob/v6.12/arch/x86/include/asm/uprobes.h#L18-L19)
+
+   Coverage depends on the agent calling a probed function in that library file. Attaching one of the two functions provides partial coverage. Startup requires at least one of these probes to attach successfully. [BPF loader and OpenSSL attachment](internal/kernel/kernel_linux.go)
+2. **Read the location and size of the message.** The application passes OpenSSL a connection object, a **pointer** to the bytes in memory, and a length. The processor stores these arguments in **registers**, small storage locations used by the CPU. `BPF_KPROBE` reads the architecture's argument registers. The first three are `RDI`, `RSI`, and `RDX` on amd64 and `X0`, `X1`, and `X2` on arm64. `SSL_write` uses the low 32 bits of the length register for its `int` length. `SSL_write_ex` uses a `size_t` length. For an enrolled process with a nonempty buffer, `bpf_probe_read_user()` copies the first 512 bytes or the full buffer if it is shorter. If the queue has no room or the memory read fails, the probe skips that sample. [TLS capture hooks](bpf/guardrail.bpf.c#L191-L227), [libbpf argument macros](https://github.com/libbpf/libbpf/blob/v1.5.0/src/bpf_tracing.h), [OpenSSL write API](https://docs.openssl.org/3.5/man3/SSL_write/), [Linux ring buffer](https://docs.kernel.org/bpf/ringbuf.html)
+3. **Look for credential patterns and log a label.** The Go daemon copies the event out of the ring buffer and reads only the captured sample length. Its **Data Loss Prevention (DLP)** scanner checks for fixed patterns for AWS access key IDs, the `AWS_SECRET` marker, OpenAI project keys, and Anthropic API keys. A test message with the synthetic `AWS_SECRET` marker can produce an alert with `Pattern=AWS_SECRET`. A regular HTTP/1.x request with no matching pattern can produce a method such as `Method=POST`. The log omits the URL, headers, body, and matched value. The decoder and daemon clear their sample buffers after processing. The ring buffer and working memory still handle plaintext and require protection. [Ring-buffer reader](https://github.com/cilium/ebpf/blob/v0.16.0/ringbuf/ring.go), [Event decoder](internal/audit/event.go#L33-L56), [DLP scanner](internal/audit/tls.go), [Daemon read loop](internal/daemon/run_linux.go#L66-L81)
+4. **Follow the audit and the write separately.** OpenSSL continues the attempted write and returns its own result to the application. The Go daemon reads the event **asynchronously**, so the scanner and OpenSSL can progress independently after the probe returns. An alert means the program handed matching bytes to OpenSSL. The write may succeed, fail, or be retried. Every call is sampled separately, so a retry may produce a second event and a secret split across calls may be missed. [OpenSSL return values and retry behavior](https://docs.openssl.org/3.5/man3/SSL_write/#return-values)
+
+A TLS-terminating proxy is another place to inspect plaintext. In that design the proxy ends the client's TLS connection and can make a policy decision before forwarding data. It has its own certificate and trust configuration. Clients that pin a specific server certificate may reject interception. For this uprobe design, the operational tradeoff is probe and buffer-copy cost plus coverage of the selected libraries. [Linux uprobe documentation](https://docs.kernel.org/trace/uprobetracer.html)
+
+| Production concern | Proposed control |
+| --- | --- |
+| Preventing a particular write | Use a synchronous plaintext decision point in the application or an approved TLS-terminating egress proxy. An asynchronous finding can trigger containment of subsequent activity. The observed write may have completed by then. [Enterprise response design](#pillar-3-enforcement-coverage-and-tamper-resistance) |
+| Large buffers and split writes | Validate an explicit capture budget against workload latency, ring-buffer capacity, and data-handling requirements. Cross-write matching would also require bounded state keyed to the connection and direction. The current 512-byte sample and per-call scanner provide partial coverage of larger application messages. |
+| TLS runtime coverage | Inventory the libraries actually loaded by each supported runtime and test the relevant symbol and ABI. A separate adapter or a proxy is needed for stacks such as Go `crypto/tls` and Rustls. Bundled OpenSSL builds require their own verified attachment or an equivalent inspection path. |
+
+### Layer 5. Signed Execution Receipts and Replay
+
+#### Example. Review what the agent did after it exits
+
+Imagine you run the Python demo and come back after it finishes. You want to know whether it reached the approved test server, which child tried to open `.env`, and what Linux blocked. Layer 5 puts the evidence from that run in one **execution receipt**. The receipt is a JSON file with a timeline and a digital signature.
+
+| During the demo | What you can see in the receipt |
+| --- | --- |
+| Python sends `GET /audit` and `POST /dlp` to the local HTTPS test server. | The SDK records both synthetic requests and the server's `204` responses. The daemon records an allowed IPv4 connection and can record a redacted `AWS_SECRET` finding from the test POST. |
+| Python starts `cat` to open the fixture's `.env`. | Linux records the parent and child process IDs. The file hook records that it blocked `cat` from opening `.env`. The demo records that the child reported `Operation not permitted`. |
+| Python tries to connect to the unapproved test address `192.0.2.1:443`. | The network hook records the destination and its block decision. The demo records the `EPERM` error it received. |
+
+#### How the daemon records, signs, and replays the run
+
+```text
+┌─ 1. COLLECT KERNEL OBSERVATIONS AND SDK EVIDENCE ──────────────────────────┐
+│ Linux hooks → process, file, and network events via the ring buffer        │
+│ OpenSSL samples → redacted findings from the Go daemon's scanner           │
+│ Python SDK → the demo's prompt, HTTP requests, and check results           │
+└────────────────────────────────────────────────────────────────────────────┘
+                                       │
+                                       ▼
+┌─ 2. BUILD ONE TIMELINE FOR THIS ENROLLMENT ────────────────────────────────┐
+│ The recorder groups events using the daemon's policy ID.                   │
+│ It numbers each entry and links it to the previous entry's hash.           │
+└────────────────────────────────────────────────────────────────────────────┘
+                                       │
+                                       ▼
+┌─ 3. WRITE THE SIGNED RECEIPT ──────────────────────────────────────────────┐
+│ The root agent exits. The daemon reads the remaining queued events,        │
+│ signs the receipt with its private key, and saves it as a JSON file.       │
+└────────────────────────────────────────────────────────────────────────────┘
+                                       │
+                                       ▼
+┌─ 4. VERIFY AND REPLAY ─────────────────────────────────────────────────────┐
+│ A reviewer supplies the file and a trusted copy of signing.pub.            │
+│ Replay checks the chain and the signature before displaying events         │
+│ or supplying the recorded results to the Python demo.                      │
+└────────────────────────────────────────────────────────────────────────────┘
+```
+
+1. **Start a timeline when the agent enrolls.** The daemon initializes the recorder during normal startup. When the demo enrolls as session `777`, the daemon assigns a policy ID and uses it to group the events from that run. A second run using session `777` gets its own timeline. [Daemon startup](internal/daemon/run_linux.go), [Registration and policy ID](internal/registration/server_linux.go)
+2. **Keep track of where the evidence came from.** Linux observes child processes, file opens, successful regular-file transfers on the monitored paths, and covered IPv4 and IPv6 connection and send decisions. The daemon adds redacted TLS findings from Layer 4. The Python SDK submits the demo's prompt, synthetic plaintext HTTP requests, and check results as application evidence. For example, Linux supplies the file block, and Python supplies what the child reported back. [Kernel hooks](bpf/guardrail.bpf.c), [Event decoder](internal/audit/event.go), [Python demo](agent_demo.py)
+3. **Lock in the timeline when the run ends.** Each entry gets a **hash**, a value calculated from its contents and the previous entry's hash. Changing or removing an entry breaks the chain as written. After the root agent exits, the daemon drains queued events and uses its Ed25519 private key to sign the receipt, including the chain and enrollment details. The standalone default is `/var/lib/agent-guardrail/receipts`. The managed systemd unit uses `/var/lib/agent-guardrail/worker-receipts`. [Receipt recorder](internal/receipt/recorder.go), [Signing and file publication](internal/receipt/signer.go)
+4. **Verify first, then replay.** The private signing key stays with the daemon. A reviewer uses a trusted copy of its public key, `signing.pub`, to check the signature. Replay also recalculates the hashes before using the receipt. For the Python demo, the recorded `204` response, file-denial result, and connection error stand in for the live operations. The same Python checks can run again with the daemon stopped and the HTTPS fixture removed. [Receipt verification](internal/receipt/replay.go), [Demo replay](agent_demo.py)
+
+Run `python3 agent_demo.py` to produce a receipt. Once the daemon logs its path, pass that JSON file and a trusted copy of its public key to the replay command.
+
+```sh
+python3 agent_demo.py --replay /path/to/receipt.json --receipt-public-key /trusted/path/signing.pub
+```
+
+Use the receipt to answer questions about captured activity and decisions. Check the reported lost-event counters before drawing conclusions from gaps in the timeline. New receipts also sign the managed cgroup ID when present, any TCP or UDP service restrictions, the TLS sampling setting, and separate kernel event and PID tracking losses. The signature verifies the integrity and signer of the receipt. Claims about every file access or whether any sensitive data left the host require evidence beyond the monitored paths. [Receipt fields and limits](README.md#layer-5-signed-execution-receipts-and-replay)
+
+### Layer 6. Sensitivity-based egress control
+
+#### Example. The agent tries to send to Slack after opening a customer file
+
+Suppose an agent can send a public status update to Slack under its Layer 3 allowlist. The operator classifies `/app/data/users.csv` as `customer_info` and keeps Slack's destination IPv4 addresses outside Layer 6's trusted ranges. A child opens `users.csv` for reading. From that point on, the agent and all its tracked children share the label. If the agent tries to upload data over the connection it already opened, Linux checks the destination again and denies the send. The included demo uses local sockets to exercise the same decision. [Layer 6 demo](sensitivity_demo.py)
+
+#### Where Linux labels the enrollment and blocks the send
+
+```text
+┌─ 1. USER SPACE · OPERATOR CLASSIFIES FILES AND DESTINATIONS ───────────────────────────┐
+│ /app/data/q4_revenue.csv → user.sensitivity = "finance"                                │
+│ /app/data/users.csv      → user.sensitivity = "customer_info"                          │
+│ The Go daemon imports selected file labels at startup and loads                        │
+│ device-and-inode keys, directory rules, and trusted receiver ranges.                       │
+└────────────────────────────────────────────────────────────────────────────────────────┘
+                                            │
+                                            ▼
+┌─ 2. LINUX KERNEL · A TRACKED CHILD OPENS USERS.CSV ────────────────────────────────────┐
+│ The child calls openat("/app/data/users.csv", O_RDONLY).                               │
+│ file_open finds the label using the device and inode or a directory rule.              │
+│ It adds customer_info to session_sensitivity[policy_id].                               │
+│ The agent and all tracked children share that accumulated label.                       │
+└────────────────────────────────────────────────────────────────────────────────────────┘
+                                            │
+                                            ▼
+┌─ 3. LINUX KERNEL · THE AGENT TRIES TO SEND TO SLACK ───────────────────────────────────┐
+│ New connection     → socket_connect checks Layers 3 and 6.                             │
+│ Already connected  → socket_sendmsg checks the current Layer 6 rule.                   │
+│ Rule: receiver must permit every label held by the enrollment.                   │
+│ Layer 3 can allow the address while Layer 6 denies the operation.                      │
+└────────────────────────────────────────────────────────────────────────────────────────┘
+                                            │
+                                            ▼
+┌─ 4. USER SPACE · THE GO DAEMON RECORDS THE KERNEL DECISION ────────────────────────────┐
+│ Layer 5 can record SENSITIVE_FILE_EXPOSURE with the new label.                         │
+│ A denied send or connect appears separately as BLOCKED_BY_KERNEL.                      │
+│ The operator can verify the signed timeline after the agent exits.                     │
+└────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+1. **Load classifications before accepting agents.** An extended attribute, or **xattr**, is metadata stored alongside a file. The operator can import `user.sensitivity` from an explicitly selected file or label a regular file or directory directly in JSON. The daemon pins explicit file rules by filesystem device and inode, the identifier Linux uses for the file on that filesystem. The label survives a rename on the same filesystem. Directory rules check up to 32 parent directories in the file's ancestry. The operator also configures trusted IPv4 and IPv6 receiver ranges and the labels they may receive. The Slack example is based on the destination IP, so addresses shared by multiple hostnames receive the same treatment. [Policy loader](internal/sensitivity/policy_linux.go), [Policy format](README.md#layer-6-sensitivity-based-egress-control)
+2. **Accumulate labels under the policy ID.** The kernel adds a label when a tracked process opens a tagged file for reading, requests read permission on an existing descriptor through `file_permission`, or maps a tagged file through `mmap_file`. This is **taint tracking**. The run remains marked after the file closes. An allowed connection attempt to a configured sensitive source can also add a label. Covered writes and potentially writable shared mappings label regular-file output so a later session can inherit the label if it opens or reads the output. [Sensitivity hooks and maps](bpf/sensitivity.bpf.h)
+3. **Check new connections and sends separately.** Layer 3 checks the address and any configured service rules. Layer 6 checks that the receiver grants every label held by the workload. Receiver policy supports IPv4 and IPv6 prefixes. The send hook applies both rules to covered activity, including existing sockets in managed mode. [Send gate](bpf/sensitivity.bpf.h)
+4. **Record what Linux actually saw.** A signed receipt can show `SENSITIVE_FILE_EXPOSURE` with `customer_info`, followed by `SENSITIVE_EGRESS_SEND` with `BLOCKED_BY_KERNEL` and the destination IP and port. An output label appears as `SENSITIVE_OUTPUT_LABELED`. The kernel applies the network rule to the whole enrollment, so an unrelated message to the same untrusted destination can also be denied after the file is opened. [Event decoder](internal/audit/event.go), [Receipt replay](internal/receipt/replay.go)
+
+Supported labels are `customer_info`, `finance`, and `credentials`. Use `trusted_receivers` to grant specific labels to IPv4 or IPv6 CIDRs. A receiver in overlapping prefixes inherits the union of the labels those prefixes grant. The legacy `trusted_ipv4` field grants all supported labels to its IPv4 CIDRs. Imported xattrs are a startup snapshot. Runtime output labels live in the daemon's kernel maps and use device and inode, which can be reused. The receipt covers the monitored operations. An exposure event records the reason the run was labeled. Evidence that a particular file's bytes went into a particular request would require more instrumentation. Pre-existing mappings, other I/O paths, and handoffs to untracked processes also affect coverage. [Sensitivity hooks and maps](bpf/sensitivity.bpf.h)
+
+#### Proposed extension. Prompt-to-syscall drift detection
+
+The current Layer 6 uses operator-supplied classifications and deterministic kernel rules. The proposed extension would also use the task prompt to narrow what the agent can do during that run and compare runtime activity with that intent. For example, `Summarize today's error logs` could narrow a general-purpose agent to log files and a local destination for that task. An operator policy would set the outer limit on permissions granted to the run.
+
+```text
+┌─ 1. USER SPACE · COMPILE A TASK POLICY AT ENROLLMENT ──────────────────────────────────┐
+│ Trusted task prompt: "Summarize today’s error logs."                                   │
+│ A local small model or embedding classifier proposes an intent profile.                │
+│ Files: logs and errors allowed. PII and billing files excluded.                        │
+│ Egress: local only. External webhooks excluded. Risk tier: high.                       │
+│ The daemon checks the proposal against operator policy and installs                    │
+│ the resulting capability mask and destination rules before execution.                  │
+└────────────────────────────────────────────────────────────────────────────────────────┘
+                                            │
+                                            ▼
+┌─ 2. LINUX KERNEL · CHECK THE COMPILED POLICY ON EACH HOOK ─────────────────────────────┐
+│ File hooks apply file rules. Connect and send hooks apply egress rules.                │
+│ The hooks use the compiled map entries and publish observations to Go.                 │
+│ Layer 4 supplies redacted classifications from monitored TLS writes.                   │
+└────────────────────────────────────────────────────────────────────────────────────────┘
+                                            │
+                                            ▼
+┌─ 3. USER SPACE · CHECK THE SEQUENCE FOR OFF-TASK BEHAVIOR ─────────────────────────────┐
+│ The scorer compares new events with the enrollment's intent profile.                   │
+│ For a broader policy or an observation rollout, a sensitive file read                  │
+│ followed by a TLS write attempt to a correlated Slack destination                      │
+│ could trigger a drift alert.                                                           │
+└────────────────────────────────────────────────────────────────────────────────────────┘
+                                            │
+                                            ▼
+┌─ 4. KERNEL AND DAEMON · APPLY AND RECORD THE APPROVED RESPONSE ────────────────────────┐
+│ For a quarantine decision, set a kernel flag to deny covered new                       │
+│ connections and sends, then remove the policy ID's egress entries.                     │
+│ If authorized, signal the root agent with SIGKILL via its pidfd.                       │
+│ Layer 5 records the drift signal, the response, and its outcome.                       │
+└────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+1. **Compile intent once at enrollment.** The local model or embedding classifier would suggest file and destination categories and a risk tier. An embedding classifier represents the prompt as numbers so it can compare it with known task categories. The daemon would validate the profile against operator policy and turn it into map entries before the agent runs. For the log-summary task, the compiled profile would deny access to customer data at the file hook and deny external connections at the network hooks.
+2. **Score sequences asynchronously.** The kernel would apply the compiled policy without waiting for a model. A Go scorer would read file, connection, process, and redacted TLS observations from the event stream. For a broader profile that permits sensitive reads, the scorer could flag a read of `customers_pii.csv` followed by a TLS write attempt to a destination it can correlate with Slack. A TLS write sample is evidence of an attempted write. The proposed scorer would need connection attribution to associate a particular write with a destination. The ~30 ms enrollment and <5 ms scoring figures are targets to benchmark. Syscall overhead needs a separate measurement under load. [Current TLS event decoder](internal/audit/event.go)
+3. **Contain future activity and record the result.** The proposed response would set a kernel quarantine flag for covered sends and connects, then remove the policy ID's egress entries. The daemon could signal the enrolled root by its process file descriptor, or **pidfd**, where operator policy authorizes termination. Containing descendants would require a separate control for the process tree. An asynchronous decision can arrive after an earlier send completed. A proposed `SEMANTIC_DRIFT_BLOCKED` receipt entry should identify a confirmed block and distinguish it from the alert or a requested signal. [Linux `pidfd_send_signal` manual](https://man7.org/linux/man-pages/man2/pidfd_send_signal.2.html)
+
+### Layer 7. Multi-vendor accelerator access and runtime audit
+
+Think of a shared AI server as an apartment building. Each **tenant** is a team or application with its own AI worker. A **GPU** is a chip that helps the workers run AI models. Think of each GPU as a room, **VRAM** as the desk space inside it, and a **buffer** as a reserved section of that desk.
+
+Layer 7 checks which rooms a worker can enter, keeps a running total of the desk space it sees the worker reserve, and records whether it saw the worker ask to wipe that space before giving it back. Linux checks device access as the worker attempts it. The Go daemon handles memory and compute observations after the selected library calls return.
+
+```text
+┌─ 1. GO DAEMON · ASSIGN THE WORKER'S POLICY ───────────────────────────────────┐
+│ The daemon verifies Agent A's Linux user ID at enrollment.                    │
+│ The operator's profile allows GPU 0 and its required support devices.         │
+│ Agent A's tracked child processes inherit the policy.                         │
+└───────────────────────────────────────┬───────────────────────────────────────┘
+                                        ▼
+┌─ 2. LINUX KERNEL · CHECK WHICH GPU THE WORKER OPENS ──────────────────────────┐
+│ GPU 0  →  The Layer 7 device rule allows access.                              │
+│ GPU 1  →  The kernel denies the open with EPERM.                              │
+└───────────────┬───────────────────────────────────────────────────┬───────────┘
+                │ GPU 0 allowed                                     │ GPU 1 denied
+                ▼                                                   │
+┌─ 3. RUNTIME PROBES · OBSERVE CALLS ON GPU 0 ───────────────┐      │
+│ Watch selected library calls as they return.               │      │
+│ Go counts reserved bytes and submitted GPU jobs.           │      │
+│ At free, Go records any covering zero-fill call observed.  │      │
+└───────────────┬────────────────────────────────────────────┘      │
+                │ Runtime observations and alerts                   │
+                ▼                                                   ▼
+┌─ 4. LAYER 5 · WRITE THE SIGNED RECEIPT ───────────────────────────────────────┐
+│ Keep kernel denials and runtime observations as separate entries.             │
+└───────────────────────────────────────────────────────────────────────────────┘
+```
+
+#### 7.1. Locking the other GPU doors
+
+**What can go wrong.** Agent A is assigned GPU 0, while Agent B runs a banking model on GPU 1. If Agent A's child process tries to open GPU 1, the server needs a way to check which GPU that worker is allowed to use.
+
+**What Layer 7 does.** Linux exposes a GPU to applications through a special file called a **device node**, such as `/dev/nvidia1`. The Layer 2 hook `lsm/file_open` also calls the Layer 7 device check. It looks up the caller's tracked policy and compares the device's real Linux ID with the allowed list. An attempt to open the managed GPU 1 returns `EPERM` (“Operation not permitted”). The same check applies if another path points to that device. [File-open hook](bpf/guardrail.bpf.c), [Device policy](bpf/gpu.bpf.h)
+
+The device ID has a **major** number identifying a driver interface and a **minor** number identifying a device within it. The operator lists the devices to manage and the devices each Linux user ID may use. The guardrail manages every minor of a listed major and grants only the devices in the worker's profile. Covered operations on an existing device handle also go through the check, including reads, writes, memory mappings, driver commands, and receiving a handle from another process. [Policy loader](internal/gpu/policy_linux.go), [Device hooks](bpf/gpu.bpf.h)
+
+#### 7.2. Watching the memory budget and how often work is submitted
+
+**What can go wrong.** Two agents can be allowed to use the same GPU. If Agent A reserves most of the available VRAM or keeps submitting work, Agent B may have trouble getting enough memory or finishing its requests on time.
+
+**What Layer 7 does.** When a monitored allocation call succeeds, a probe reports the requested size and Go adds it to the enrollment's running total. A **probe** is an observer attached to a selected library function. A successful free removes the recorded allocation from the total. The tracker combines observations from the worker and its tracked children under the same enrollment, while keeping each process's and runtime's allocation handles separate. [Runtime probes](bpf/gpu.bpf.h), [Go tracker](internal/gpu/tracker.go)
+
+```text
+Operator sets memory budget                              4.00 GiB
+Agent A and its children have reserved                   3.75 GiB
+A monitored request for 512 MiB succeeds                +0.50 GiB
+                                                         ─────────
+Go now observes 4.25 GiB outstanding → GPU_VRAM_OVERAGE
+                                       └─ If authorized, quarantine managed
+                                          device access and request a stop
+                                          of the enrolled root process.
+```
+
+The operator sets the budget with `vram_limit_bytes`. In this example, 4 GiB is 4,294,967,296 bytes. The overage is detected after the allocation succeeds. If the operator enables `terminate_on_vram_overage` and the session passes the accounting checks, the daemon can quarantine covered device operations and terminate the managed cgroup. Standalone mode uses a verified root pidfd. The receipt records whether the daemon requested termination. The accelerator platform enforces any hard memory cap. [Go tracker](internal/gpu/tracker.go), [Operator-authorized response](internal/registration/server_linux.go), [Quarantine checks](internal/kernel/gpu_linux.go)
+
+For compute, CUDA and HIP can count successful submissions through selected functions. With `launch_limit_per_second` set to 500, the 501st observed submission in the same one-second window triggers an alert. One submission could be a short job or a long-running job. The accelerator scheduler controls how much compute time each tenant gets. [Runtime adapters](internal/kernel/gpu_linux.go), [Go tracker](internal/gpu/tracker.go)
+
+#### 7.3. Checking for a whiteboard wipe before free
+
+**What can go wrong.** Think of GPU memory as a whiteboard that Agent A used for sensitive information. Marking the whiteboard as free and wiping it clean are separate operations. Safe reuse depends on how the hardware, driver, and memory allocator handle the buffer.
+
+**What Layer 7 does.** When `require_zero_fill` is enabled, the CUDA and HIP adapters look for a successful call that requested zeros across the entire tracked buffer. When the worker successfully frees that buffer, Go records the free and the zero-fill finding in the signed receipt. A free without an observed covering call produces an alert. Other runtime adapters report that zero-fill evidence is unavailable. [Runtime probes](bpf/gpu.bpf.h), [Go tracker](internal/gpu/tracker.go)
+
+```text
+Agent A reserves a 512 MiB buffer
+    │
+    ├─ A monitored zero-fill call covers 512 MiB and returns success, then free succeeds
+    │      → GPU_FREE + GPU_ZERO_FILL_OBSERVED
+    │
+    └─ Free succeeds with no covering zero-fill call observed
+           → GPU_FREE + GPU_FREE_WITHOUT_OBSERVED_ZERO_FILL
+```
+
+The receipt shows the calls that the guardrail observed. Confirmation that the hardware completed the wipe and that the buffer stayed clear through reuse belongs to the driver or allocator. The alert is evidence of a gap in observed calls. A data leak would need separate evidence. [CUDA memory management](https://docs.nvidia.com/cuda/cuda-driver-api/cuda_driver_api/group__CUDA__MEM.html)
+
+#### 7.4. How the same design works across vendors
+
+A runtime is the vendor's library that a worker calls to reserve memory or submit work. Supply `-gpu-policy` to enable operator-defined device rules and select runtime audit features. Device profiles are selected by the authenticated enrollment UID. The daemon locates libraries in known installation paths or uses the operator's explicit `runtime_libraries` paths. Each adapter reads its own library's argument and return conventions. For example, Level Zero places the allocated address in its sixth argument, while Neuron's free call clears a caller-provided handle. The Linux device check uses the same device IDs regardless of the selected runtime adapter. [Runtime registry](internal/accel/registry.go), [Runtime probes](bpf/gpu.bpf.h)
+
+Use the actual character devices and library files that your host exposes to the workload. Device names in the table are examples. The runtime coverage column lists the selected API functions that this repository can observe.
+
+| Accelerator | Example Linux device interfaces | Runtime adapter and observations |
+| --- | --- | --- |
+| NVIDIA GPUs, including H100 and L40S | `/dev/nvidia*`, plus applicable control, UVM, and MIG nodes | `cuda` via `libcuda.so.1`. Device allocation, free, selected zero-fills, and kernel submissions. [CUDA reference](https://docs.nvidia.com/cuda/cuda-driver-api/cuda_driver_api/group__CUDA__MEM.html) |
+| AMD Instinct GPUs, including MI300X | `/dev/kfd` and `/dev/dri/renderD*` | `hip` via `libamdhip64.so`. `hipMalloc`, `hipFree`, `hipMemsetD8`, and `hipModuleLaunchKernel`. [HIP memory management](https://rocm.docs.amd.com/projects/HIP/en/develop/doxygen/html/group___memory.html) |
+| Intel GPUs using Level Zero | `/dev/dri/renderD*` | `level-zero` via `libze_loader.so.1`. `zeMemAllocDevice` and `zeMemFree`. [Level Zero memory API](https://oneapi-src.github.io/level-zero-spec/level-zero/latest/core/api/apis/mem.html) |
+| Intel Gaudi | Accelerator character devices exposed by the deployed Gaudi driver | `synapse` via the Synapse runtime. `synDeviceMalloc` and `synDeviceFree`. [Synapse API example](https://github.com/HabanaAI/SynapseAI_Core/blob/main/tests/sin_test.cpp) |
+| AWS Trainium and Inferentia | `/dev/neuron*` | `neuron` via `libnrt.so`. Device-placed `nrt_tensor_allocate` and observed handle release through `nrt_tensor_free`. [Neuron Runtime API](https://awsdocs-neuron.readthedocs-hosted.com/en/v2.30.0/neuron-runtime/api/nrt.html) |
+| Google Cloud TPU | The accelerator or VFIO character devices exposed by the deployment, where applicable | Configured device access checks. `libtpu` memory activity is outside the current runtime adapter coverage. [GKE TPU documentation](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/tpus) |
+
+On kernels with a probeable `dma_buf_export` symbol, the operator can enable `audit_dma_buf` to record when an enrolled worker's driver exports a buffer for sharing. An export can share memory that has already been allocated. The receipt records it separately as `GPU_DMA_BUF_EXPORT`, with the size when available. The memory total continues to come from allocation and free observations. [Runtime probes](bpf/gpu.bpf.h), [Linux DMA-BUF documentation](https://docs.kernel.org/6.15/driver-api/dma-buf.html)
+
+#### 7.5. How to read the signed receipt
+
+The Layer 5 receipt ties the observed actions to the worker's enrollment. These example entries show how to read it. [Event decoder](internal/audit/event.go), [Runtime audit](internal/audit/gpu.go), [Layer 5 receipt and replay](#layer-5-signed-execution-receipts-and-replay)
+
+| Receipt entry | What it tells the reader |
+| --- | --- |
+| `GPU_DEVICE_ACCESS` · `BLOCKED_BY_KERNEL` | Linux refused the worker's attempt to use a managed device such as GPU 1. |
+| `GPU_ALLOCATE` · `OBSERVED` | A monitored call successfully reserved the reported number of bytes. The entry identifies the runtime. |
+| `GPU_VRAM_OVERAGE` · `ALERT` | The observed outstanding allocation total exceeded the configured budget. |
+| `GPU_OVERAGE_RESPONSE` · `SIGNAL_REQUESTED` | The daemon quarantined covered device operations and requested termination of the managed cgroup or standalone root. |
+| `GPU_FREE` · `OBSERVED` | A monitored call successfully freed a tracked buffer. |
+| `GPU_ZERO_FILL_OBSERVED` · `OBSERVED` | A monitored call requested zero-fill across the tracked buffer and returned success before the observed free. |
+| `GPU_FREE_WITHOUT_OBSERVED_ZERO_FILL` · `ALERT` | A tracked buffer was freed without a covering zero-fill call in the observed evidence. |
+
+Separate enrolled workers let the daemon keep separate accounts for each tenant. When many tenants share one inference-server process, that server needs to attribute its own requests and model memory, such as the **KV cache** that holds intermediate state while generating tokens. Receipt coverage depends on the configured hooks, attached functions, and captured events. Use the device rules alongside platform controls that partition and assign accelerators. [Layer 7 configuration](README.md#layer-7-multi-vendor-accelerator-access-and-runtime-audit)
+
+### Layer 8. Runtime vulnerability indicators
+
+Layer 8 is an opt-in detector for applications enrolled through the same Linux guardrail. The Go package evaluates selected events from existing layers and validated, structured reports from the authenticated application. It emits categorical alerts and stores them with the signed execution receipt. Two small BPF observers add anonymous writable/executable mapping requests and proposed transitions from nonzero to zero effective UID. The detector does not alter the decisions made by the existing enforcement layers.
+
+#### Vulnerability coverage
+
+The 12 scenarios below are grouped by the risks they help investigate. Each row identifies the signal Layer 8 uses today and the additional evidence a reviewer would need. A CWE identifies the class of risk associated with a finding. It does not establish that the application has that weakness or that exploitation succeeded.
+
+##### Cloud and data exposure risks
+
+| Scenario | Implemented signal | How to interpret it |
+| --- | --- | --- |
+| 1. SSRF and metadata access, CWE-918 | A connection or covered send to `169.254.169.254`, or an observed private, link-local, or loopback destination after a recent external input report. | The destination and observed decision are evidence. Temporal association is at enrollment scope, and does not establish which HTTP request caused the action. |
+| 2. Command injection and RCE, CWE-78 | A shell, downloader, or selected interpreter executable observed after exec. Recent application-reported external input adds a correlation signal. | Helper execution may be legitimate. This rule does not collect arguments or predict the outcome of a command. |
+| 3. Deserialization and memory safety, CWE-502, CWE-119, CWE-787 | Anonymous writable/executable mapping request, application-reported unsafe deserialization, native fault, or out-of-bounds write. A recent deserialization report can be correlated with a helper exec or a mapping request. | Mapping attempts may be legitimate JIT behavior. Instrument serializers and sanitizers to report their own observations. |
+| 4. Exfiltration and data exposure, CWE-200, CWE-359 | A Layer 6 egress denial after sensitivity labeling, or a redacted pattern detected in a Layer 4 TLS sample. | A denial is a blocked operation. A pattern match records attempted TLS write input and cannot establish delivery. |
+| 5. SQL and NoSQL injection, CWE-89, CWE-943 | A reported query error paired with a recent external-input signal carrying the same application request ID. | Instrument HTTP middleware and the database adapter. A query error is a triage signal. Database ports alone carry no injection verdict. |
+
+##### Application, platform, and supply chain risks
+
+| Scenario | Implemented signal | How to interpret it |
+| --- | --- | --- |
+| 6. Path traversal and arbitrary read, CWE-22 | A covered file-open or file-access denial, a recognized credential path, or an application-reported canonical-path policy violation. | Kernel observations identify file activity. Request-to-path causality requires the application adapter. |
+| 7. Affected runtime dependencies, CWE-1395 | A reported loaded package and version match an explicit affected version from an operator-provided OSV snapshot. | Instrument the runtime or inventory adapter to report actual loads. The match identifies an affected version and does not establish that the vulnerable routine ran. |
+| 8. Weak crypto and cleartext credentials, CWE-327, CWE-319 | An application or transport adapter reports weak crypto usage or credentials used on a cleartext transport. | The adapter must inspect the actual crypto or transport decision. Layer 8 does not collect credentials, decipher traffic, or infer cleartext from a port. |
+| 9. Privilege escalation, CWE-269 | A proposed effective UID transition to zero observed by the kernel, or an application-reported privilege policy violation. | The kernel observes a request, and a successful escape would require separate evidence. Mount, ptrace, and capability attempts are outside the dedicated probe's coverage. |
+
+##### AI agent and tenant isolation risks
+
+| Scenario | Implemented signal | How to interpret it |
+| --- | --- | --- |
+| 10. Prompt injection and tool abuse | A recent untrusted-content report followed by a helper exec, protected file operation, or blocked egress, or a reported tool policy violation. | The correlation shows a change in observed behavior after exposure. The detector does not read prompt text or establish what influenced the model. |
+| 11. GPU isolation and VRAM hygiene, CWE-212 | A Layer 7 device denial or a free without a covering zero-fill observation. | The findings describe device policy or missing runtime evidence. They do not demonstrate cross-tenant reads or physical erasure. |
+| 12. BOLA and IDOR, CWE-639 | An application authorization adapter reports a mismatch between the expected object-level decision and the actual outcome. | Requires explicit principal-to-object authorization context at the application. The detector does not guess from ID ordering or collect tokens. |
+
+#### Evidence, correlation, and review
+
+Layer 8 is enabled by default. Set `-layer8=false` or `"layer8": false` in the runtime policy to opt out. Remove any OSV snapshot when disabling Layer 8. Optional `-layer8-advisories` accepts a local JSON array of OSV records. The loader for that snapshot uses explicit `affected[].versions` and ignores withdrawn records. It does not expand version ranges or fetch feeds. Have a trusted dependency service prepare the snapshot and make it readable by the policy worker. The [OSV schema](https://ossf.github.io/osv-schema/#affectedversions-field) describes explicit affected versions.
+
+The SDK sends fixed event kinds and limited identifiers through the existing authenticated evidence channel. Supply opaque request IDs generated by middleware. Applications must report their own events honestly, and a daemon signature does not turn a self-report into a kernel observation. Kernel correlations use a ten-second window measured when the daemon received events. SQL and NoSQL require a matching application request ID. Kernel observations cannot be linked to an individual application request by time alone. State, request history, alert count, and receipt sizes are bounded. Review event loss and omission counts before drawing conclusions.
+
+The report verifies the receipt with a trusted public key and exports each finding's sequence number, process ID, detector rule, evidence source, basis, and observed decision. Version 2 findings also link to signed trigger and supporting events. The report includes the enforcement rule where recorded, the effective network settings and their SHA-256 fingerprint, separate kernel and recorder loss, whether kernel statistics were read, omitted findings, and incomplete drain status. The full signed receipt is the source of evidence. The exported JSON is a derived view.
+
+| Evidence source | What it means |
+| --- | --- |
+| `kernel_observed` | A covered kernel hook observed a request, an action, or a policy decision. The recorded decision identifies what happened at that hook. |
+| `kernel_derived` | The daemon inferred a finding from captured events, such as a redacted TLS pattern or a free without an observed covering GPU zero-fill call. |
+| `application_reported` | The authenticated enrollment root reported a structured observation, such as a query error or an object authorization mismatch. |
+| `correlated` | The detector associated a kernel event with recent application context in the same enrollment. Timing is supporting evidence for investigation. |
+
+```sh
+./agent-guardrail -layer8-report -replay /path/to/receipt.json \
+  -receipt-public-key /trusted/path/signing.pub
+```
+
+The report omits application payloads and file paths. An optional `-layer8-triage-model` asks a local Ollama model to suggest priorities for already verified finding references. The model receives only categorical fields and sequence numbers. Its rankings are advisory, are returned separately from the signed findings, and can neither generate new findings nor trigger an action. [Go detector](internal/runtimefindings/engine.go), [Kernel observers](bpf/layer8.bpf.h), [Configuration](README.md#layer-8-runtime-vulnerability-indicators)
+
+#### Customer workflow. Verified incident report
+
+Layer 8 can tie an alert to the evidence in the same signed receipt. During recording, the daemon assigns stable IDs to observations and records which event triggered the finding and which earlier event supported it. Supporting events are labeled as context, including when the association is temporal. Stable IDs survive timeline trimming at seal time. The report verifies the signature, then resolves the IDs to the final receipt sequence numbers. If evidence is missing, the report leaves the link absent and carries the receipt's coverage counters.
+
+| Report item | What it establishes |
+| --- | --- |
+| Trigger and supporting events | Shows the recorded action and decision. A request error from the application and a kernel denial are separate kinds of evidence. |
+| Enforcement rule and policy snapshot | Distinguishes the Layer 8 detector rule from a recorded kernel enforcement rule. Examples include `egress_address_allowlist`, `egress_service_allowlist`, `sensitivity_receiver_allowlist`, and `protected_basename`. The signed network fingerprint includes managed or standalone mode, resolved addresses, and TCP or UDP service restrictions. The report also displays those settings. Host configuration, file identity rules, and sensitivity policy are outside this fingerprint. |
+| Signer and coverage | Shows which trusted key verified the receipt, along with observed loss and omitted findings. Verification applies to the source receipt. The JSON report is a derived view. |
+
+#### Repeatable Linux incident demo
+
+The [demo runner](layer8_demo.py) uses two TCP listeners bound to loopback on a disposable Linux host. Run the fixtures outside the agent's managed cgroup. Configure the demo account to allow `127.0.0.1` on TCP port `18080`. Port `18081` remains listening for the denied connection exercise.
+
+1. **Run the approved workload.** Enable Layer 8 and run the SDK-based demo agent. It enrolls, then completes its normal HTTP requests to port `18080`.
+2. **Produce a network denial.** The agent reports a synthetic external-input event, then attempts TCP connects to port `18081`. The runner accepts only `EPERM` or `EACCES` for this step. Layer 8 records the denial as the trigger and the application report as timing context.
+3. **Verify independently.** After the agent exits, pass the signed receipt and a trusted copy of the public key to the demo verifier. It checks that the finding links to a kernel denial on `127.0.0.1:18081`, that the hook identified `egress_service_allowlist`, and that the supporting event is application-reported. It also prints the effective network policy and coverage counters.
+
+The demo signs its timing results as application-reported evidence. It measures enrollment round-trip time and uses nearest-rank p50, p95, and p99 for approved HTTP requests and denied TCP connects. The default run uses 40 samples in each category. The report places these numbers alongside separate kernel event drops and tracking failures, recorder drops, omitted findings, and incomplete drain status. These timings describe this workload and machine. A comparison for syscall overhead or production latency requires a separate baseline and workload. The two loopback fixture listeners were checked, but live enforcement and benchmark numbers have yet to be measured on Linux. [Run and verify instructions](README.md#run-the-signed-network-incident-demo-on-linux)
+
+A later request context adapter can carry a server-generated opaque ID through HTTP, database, and tool operations using OpenTelemetry context propagation. Keep workload-level timing correlation for kernel events without reliable request context. Application context should provide an evidence link only where the instrumentation can preserve it. [OpenTelemetry context propagation](https://opentelemetry.io/docs/concepts/context-propagation/)
+
+## 4. Self-Protection & Enterprise Hardening
+
+Production deployments, especially on regulated or multi-tenant infrastructure, must account for the daemon's privileged access, the availability of its kernel hooks, and the provenance of its code. The current daemon loads and attaches the eBPF programs from a privileged process. The production design limits that privilege, protects policy state, and validates the guardrail under load and during upgrades. Linux capability requirements depend on the kernel, program type, and attachment method. `CAP_BPF` and `CAP_PERFMON` are relevant to privileged BPF and tracing operations. `CAP_NET_ADMIN` is relevant if a deployment adds networking program types that require it. Validate the minimum capability set against the target kernel and container security policy. [Current loader](internal/kernel/kernel_linux.go), [Linux BPF capability checks, v6.12](https://github.com/torvalds/linux/blob/v6.12/kernel/bpf/syscall.c#L2440-L2555), [Linux perf security](https://docs.kernel.org/admin-guide/perf-security.html)
+
+The four pillars below cover kernel safety, privileged enrollment, enforcement scope, and release integrity. Linux AMD64 and ARM64 builds with regenerated eBPF bindings passed, and the Kyverno manifest was checked against its schema. Live verification of the latest kernel hooks, cgroup containment, and cluster admission remains pending. [Deployment guide](README.md#managed-linux-deployment)
+
+### Pillar 1. Kernel Safety and Overload Protection
+
+**Addresses kernel safety and overload.** The Linux verifier checks BPF programs on load. Fixed map capacities and a bounded ring limit storage. If the ring is full, a covered operation can still be denied even when its event cannot be recorded. Counters distinguish dropped telemetry from PID tracking failures.
+
+```text
+Compiled eBPF object → BPF_PROG_LOAD → Kernel verifier
+    ├─ Rejected → loader reports failure
+    └─ Accepted → attach hooks
+         │
+         ▼
+       LSM denies an operation and tries to reserve a record in the 4 MiB ring
+         ├─ Reservation succeeds → publish event and return -EPERM
+         └─ Reservation fails    → skip telemetry and return -EPERM
+```
+
+1. **Verify before attachment.** The Linux verifier tracks reachable program states, validates pointer and memory accesses, rejects reads of uninitialized registers, and checks that loops are bounded. A rejected `BPF_PROG_LOAD` prevents the program from attaching. The kernel can JIT-compile accepted programs where supported. Verifier acceptance establishes bytecode safety properties, while hooks and helpers still add execution cost that must be measured. [Linux eBPF verifier](https://docs.kernel.org/bpf/verifier.html)
+2. **Bound kernel policy and event storage.** The policy hash maps have fixed entry limits and the shared `BPF_MAP_TYPE_RINGBUF` has 4 MiB of data capacity. The hooks reserve records inside that buffer. If a reservation fails, the hook skips the record without waiting for the Go reader to drain it. Both denial hooks still return `-EPERM`. [Guardrail maps and hooks](bpf/guardrail.bpf.c), [Linux BPF ring buffer](https://docs.kernel.org/bpf/ringbuf.html)
+3. **Surface overload while the session is live.** The daemon samples separate ring drop and process tracking counters every five seconds. In standalone mode, a PID insertion failure triggers a quarantine attempt. Managed workloads use cgroup policy and do not insert child PID policy entries. [Counters and fork path](bpf/events.bpf.h), [Reporter](internal/daemon/run_linux.go)
+
+**Coverage boundary.** Verifier acceptance does not measure hook latency or eliminate lost telemetry under load. Standalone PID tracking can lose coverage on insertion failure. Managed workloads select policy by cgroup, which avoids per-child policy inserts.
+
+### Pillar 2. Unix Socket and Control Plane Hardening
+
+**Addresses unauthorized enrollment and excessive daemon privilege.** A group-restricted Unix socket uses kernel peer credentials. The worker checks the claimed PID and applies operator-owned UID authorization. In managed deployments, the root loader holds the BPF links while the non-root worker processes registration, audit, and receipts. [Socket and authorization checks](internal/registration/server_linux.go), [Authorization policy](internal/registration/authorization_linux.go)
+
+```text
+Agent connection → group-restricted /run socket
+        │
+        ▼
+SO_PEERCRED + pidfd → verify PID and UID
+        │
+        ▼
+Root-managed UID/destination policy → install maps and enroll
+```
+
+1. **Bind enrollment to kernel credentials and operator authorization.** The daemon reads PID and UID through kernel peer credentials and rejects a request when the supplied PID differs from the authenticated peer. It checks liveness with a `pidfd`, restricts the socket to group access, and requires an operator-owned JSON policy that maps UIDs to exact approved destinations. Keep the policy root-owned and not group/world writable. [Peer identification](internal/registration/peer_linux.go), [Authorization policy](internal/registration/authorization_linux.go), [Socket setup](internal/registration/server_linux.go)
+2. **Separate loading from policy management.** The loader owns program and link descriptors and passes the public listener and selected runtime map descriptors to an unprivileged worker. A private socket coordinates detach before the worker drains and seals receipts. If the worker exits unexpectedly, the loader releases the links and systemd can restart the service. [Supervisor](internal/daemon/supervisor_linux.go)
+3. **Enroll before application execution.** Both SDK-free paths use the same daemon policy installation and signed receipt recorder.
+
+| Deployment | Enrollment and trust boundary |
+| --- | --- |
+| Single Linux server | The systemd workload unit runs the `-enroll-exec` launcher under the workload's account in its managed cgroup. The launcher authenticates the root-bound registration socket. The daemon authenticates the peer PID and UID, checks the requested destinations, and installs policy. After acknowledgement, the launcher replaces itself with the absolute application command using `exec`. The application keeps the same PID and cgroup. |
+| Kubernetes | A dedicated containerd RuntimeClass injects a host OCI `createRuntime` hook from a root-owned OCI base spec. Container init waits in runc while the hook validates the scope, grants the worker access to that scope's `cgroup.kill`, authenticates the daemon, and requests enrollment as host root. The daemon checks the runtime's container ID against the expected cgroup under the configured subtree and pins the target PID with a pidfd. Kubernetes uses an operator-selected UID profile for destinations and services. The server acknowledges only after installing policy. |
+| Optional Pod selection | Use `runtimeClassName: guardrail` directly or install the Kyverno enrollment policy. The policy selects labeled Pods at creation in an administrator-approved namespace and rejects a conflicting RuntimeClass. The included RuntimeClass selects nodes where the operator has configured the runtime. |
+
+The launcher or hook fails startup if enrollment fails or the socket is unavailable. The Kubernetes hook does not grant write access to cgroup migration or configuration controls. Keep the host registration socket out of workload containers and enforce Restricted Pod Security Admission in the namespaces you enroll. A node can start the daemon before Kubernetes creates its cgroup subtree. The server opens and validates that subtree at container enrollment time. [Launcher](internal/registration/launch_linux.go), [Container enrollment](internal/registration/oci_linux.go), [Deployment guide](README.md#start-a-single-server-workload-without-an-sdk)
+
+**Coverage boundary.** Kubernetes enrollment targets rootful containerd with runc and systemd-managed cgroup v2 scopes. Enrollment processes new container starts, including normal container restarts. Workloads already running when the guardrail fails must be recreated after restoring it to reestablish policy. The root loader and OCI runtime remain part of the trusted computing base.
+
+### Pillar 3. Enforcement Coverage and Tamper Resistance
+
+**Addresses gaps in workload enforcement and limits tampering by unprivileged workloads.** Managed file, network, and accelerator hooks select policy from the enrolled cgroup. They enforce configured restrictions at the covered operations, including IPv4 and IPv6 sends. The service restricts its filesystem and capability access, and the worker can use a dedicated cgroup kill handle for authorized responses. [Network hooks](bpf/guardrail.bpf.c), [Send hook](bpf/sensitivity.bpf.h), [Systemd unit](deploy/agent-guardrail.service)
+
+```text
+Runtime controls
+  File access       → basename and configured file identity rules
+  Network activity  → address and optional TCP/UDP service rules
+  Workload response → quarantine and authorized cgroup termination
+  Service access    → bounded capabilities and restricted filesystem view
+  TLS and Layer 8   → asynchronous audit and signed findings
+```
+
+1. **Keep file policy scoped and explicit.** The base `.env` rule matches the resolved basename suffix. The operator can deny covered access to configured files and directory trees by identity and ancestry, or apply sensitivity labels where the workload needs access. These mechanisms do not revoke access through every pre-existing descriptor or protect secrets already copied into memory. Use cgroups, namespaces, and workload-level access controls for broader isolation. [File-open hook](bpf/guardrail.bpf.c), [Sensitivity policy](internal/sensitivity/policy_linux.go)
+2. **Resolve and enforce both IP families.** The base allowlist covers IPv4 and IPv6 connects and covered sends in managed mode. Operator-configured TCP and UDP service rules narrow the allowed ports. Layer 6 receiver policy can grant specific labels to both IP families. [Connect hook](bpf/guardrail.bpf.c), [Send hook](bpf/sensitivity.bpf.h)
+3. **Contain the enrolled workload.** The managed worker retains a dedicated cgroup kill handle. It can use that handle for authorized responses and when the enrolled root exits. During normal reaping, the worker waits for the cgroup to empty before retiring its policy. In standalone mode, a PID tracking failure can trigger a termination request for the verified root. [Cgroup containment](internal/registration/cgroup_linux.go)
+4. **Protect the guardrail lifecycle.** A hardened systemd unit supplies a bounded capability set, restricted filesystem view, private state directory, and a group-restricted runtime socket. Validate capabilities and sandbox settings on each supported kernel. Daemon self-protection against an authorized root administrator or a process that can alter the host kernel remains outside the guardrail's trust boundary. [Systemd unit](deploy/agent-guardrail.service)
+
+**Coverage boundary.** Existing mappings and bytes already copied into memory, traffic outside the covered hooks, and privileged host administrators are outside these controls. Layer 8 findings do not change policy or trigger automatic containment.
+
+### Pillar 4. Supply Chain and Cryptographic Integrity
+
+**Addresses tampering with release artifacts and unverified image admission.** The version-tag workflow builds the Linux binary with embedded eBPF, generates a checksum, signs with Cosign, and records GitHub build provenance. It also publishes and signs an AMD64 image by digest. The supplied Kyverno rule verifies this project's image against the expected release workflow identity and pins matching references to their digest. [Release workflow](.github/workflows/release.yml)
+
+```text
+Approved CI workflow → Build daemon and embedded BPF objects
+    │
+    ▼
+Publish signed binary, checksum, signature bundle, and build provenance
+    │
+    ▼
+Operator verifies expected repository/workflow identity and provenance
+    ├─ Verification fails → reject installation
+    └─ Verification passes → install approved binary
+```
+
+1. **Sign release artifacts.** The tag workflow builds the daemon and embedded BPF object, generates a checksum, signs the binary with GitHub OIDC through Cosign, and emits GitHub build provenance. The release verification script checks the binary checksum, Cosign signer identity, and GitHub build attestation. [Binary verification script](deploy/verify-release.sh) [Release workflow](.github/workflows/release.yml), [Sigstore signing overview](https://docs.sigstore.dev/cosign/signing/overview/)
+2. **Verify container deployments.** The tag workflow pushes the Linux amd64 image, signs its digest using GitHub OIDC, and publishes build provenance. Kyverno verifies the expected workflow identity and pins the project image to its digest at admission. [Admission policy](deploy/kubernetes/verify-image.yaml)
+3. **Minimize the runtime image and writable surface.** The container packages the release binary and worker account in a slim runtime image. Host filesystem access and writable mounts depend on the node deployment. [Image definition](deploy/Dockerfile)
+
+**Coverage boundary.** The release workflow runs on version tags. The admission policy must be installed in the target cluster and applies to images from this project's configured repository. Runtime receipt signatures are separate from release signatures and use the daemon's trusted public key for verification.
+
+## 5. Security Boundaries and Failure Modes
+
+| Area | Scope and operational consequence |
+| --- | --- |
+| Enrollment | SDK enrollment requires a cooperating agent. The single-server launcher and Kubernetes OCI hook install policy before application execution. Managed policy covers the exact, nondelegated workload cgroup. The daemon and agent run in the host PID namespace. Peer authentication verifies process identity; a root-managed policy binds the authenticated UID to exact approved destinations. |
+| File access | Managed mode rechecks matching basenames on covered I/O and mappings. Operators can block real file identities and directory trees. Existing memory mappings and already copied data remain outside this control. |
+| Egress | Managed mode checks covered IPv4 and IPv6 connections and sends. Address allowlists can be narrowed by operator service rules. Loopback addresses pass the address check. Shared-IP hostname authorization requires an egress gateway. |
+| TLS and data handling | Inspection covers individual writes to the selected OpenSSL library. Secrets beyond the sample limit, split across writes, or handled by another TLS implementation can escape detection. Plaintext is present in the ring buffer and daemon memory during inspection, so both are part of the trusted boundary. |
+| Availability and capacity | Enforcement lasts while the loader holds the BPF links. Managed workloads use cgroup membership for covered enforcement and retain that policy until their cgroup empties during normal reaping. Standalone mode still depends on per-process entries. |
+
+The included demo uses a local HTTPS fixture and synthetic data. It exercises successful HTTPS, denial of a child process's `.env` open, denial of an unapproved IPv4 connect, and redacted audit output. See the build and run instructions for the Linux prerequisites. [Demo](agent_demo.py), [README](README.md)
+
+## 6. Standalone evidence console
+
+The console has three independently deployable services. React renders the investigation views. A Go API applies reader and operator authorization and verifies receipt signatures and hash chains against an operator-managed allowlist of public keys. PostgreSQL stores an indexed summary and the exact signed bytes together in one transaction. Signing and enforcement remain with the Linux collector for both standalone and Kubernetes enrollments.
+
+The receipt view includes an evidence timeline, Layer 1–8 coverage, and the recorded findings for the 12 Layer 8 scenario categories. It links findings to their signed trigger and supporting events where available. Policy and coverage details include the effective network policy fingerprint, applicable rule IDs, kernel event loss, PID tracking failures, recorder loss, and omitted findings. The timeline omits command arguments, paths and application payloads. Authorized readers can download the original receipt for independent verification.
+
+The console indexes completed receipts received through the import API. Observed activity, a recorded kernel denial, an application report, and a timing correlation carry different evidentiary weight. A receipt that contains no observation for a layer does not establish its configuration or enforcement status. See the [standalone console deployment instructions](README.md#standalone-security-console).
+
+Operators can author versioned Linux and Kubernetes profiles from the console. Registration and runtime files cover enrollment, egress, TLS audit, receipt storage and Layer 8. Optional sensitivity and accelerator files cover filesystem, tagged data, and accelerator rules. The collectors share the API's portable validation and validate host-specific inputs at startup. PostgreSQL preserves revisions and rejects stale edits. Deployment uses downloaded files and the existing root-owned startup path. The UI reports a saved revision separately from runtime evidence.
