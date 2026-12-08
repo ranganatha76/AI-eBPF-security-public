@@ -25,6 +25,21 @@ The Go daemon enrolls an agent over a group-restricted Unix socket. A root-manag
 
 ## Build and run
 
+Choose how the Linux collector receives policy. For a fresh host that will use the UI for live updates, build the collector, then follow [Connect a Linux collector to the console](#connect-a-linux-collector-to-the-console). For a host that will enforce local policy files, follow [Automatically monitor a Linux UID](#automatically-monitor-a-linux-uid). Both modes enforce in the Linux kernel and can produce signed receipts for the same [security console](#standalone-security-console).
+
+```mermaid
+flowchart LR
+    Console["Shared Guardrail console"] <-->|"Policy revisions and collector status"| A["Host A · connected collector"]
+    Console <-->|"Policy revisions and collector status"| B["Host B · connected collector"]
+    Config["Root-owned local policy files"] --> C["Host C · standalone collector"]
+    A --> Files["Signed receipts on each host"]
+    B --> Files
+    C --> Files
+    Files -->|"Operator or API import"| Console
+```
+
+The [system design](DESIGN.md) describes the layer boundaries. The [detailed design](DETALIED-DESIGN.md) covers the kernel lookup and rollout sequences.
+
 Use Linux on amd64 or arm64 with BTF, BPF LSM, and uprobes enabled. Install Go 1.22 or later, Clang with the BPF backend, LLVM, bpftool, libbpf headers, and make. The demo also uses Python 3.9+ and the OpenSSL CLI. Check that the kernel exposes its BTF and has `bpf` active in its LSM list. [Linux BPF LSM documentation](https://docs.kernel.org/bpf/prog_lsm.html)
 
 ```sh
@@ -39,6 +54,28 @@ fi
 ```
 
 Edit `/etc/agent-guardrail/registration.json` before starting. Run `id -u` from the workload account and use that UID in the registration principal. List the exact hostnames or IP literals the workload may request. An optional `allowed_services` array such as `[{"protocol":"tcp","port":443},{"protocol":"udp","port":53}]` also limits covered connections and sends by port, including loopback. The address rules still apply. You can also [export these rules from the console](#author-and-deploy-a-policy-profile).
+
+### Automatically monitor a Linux UID
+
+Use this mode to monitor every existing and new process for a Linux account. Check the account with `id -u your-workload-user` on the host. In this example the UID is `501`. From the repository checkout on a fresh host, after the build:
+
+```sh
+sudo install -d -m 0750 /etc/agent-guardrail
+sudo sh -c 'umask 027; cat > /etc/agent-guardrail/runtime.json' <<'JSON'
+{"monitor_uids": [501]}
+JSON
+sudo sh -c 'umask 027; cat > /etc/agent-guardrail/registration.json' <<'JSON'
+{"principals": []}
+JSON
+
+sudo ./agent-guardrail \
+  -runtime-policy /etc/agent-guardrail/runtime.json \
+  -registration-policy /etc/agent-guardrail/registration.json
+```
+
+Leave the collector running. Start the workload normally as that account. Processes already running under the UID pick up the policy on their next covered operation. The kernel hooks look up the host UID directly and track forks. This path needs no workload socket request or launcher. The empty principal list blocks covered non-loopback egress while Layer 3 is on. Add a principal for UID `501` with the actual destinations the workloads need before selecting a UID that requires network access.
+
+For the same behavior with live UI updates, set `{"monitor_uids": [501]}` in **L1 · Enrollment**, configure destinations in **L3 · Egress**, and save the profile assigned to the running collector.
 
 ### Start the collector manually on a Linux host
 
@@ -443,8 +480,9 @@ The verifier prints the linked kernel denial, its supporting application report,
 
 ## Registration and policy scope
 
+- **Automatic UID monitoring** applies to every process with a selected host UID and tracks forks. The **Enrollment** editor supplies `monitor_uids`. The **Egress** editor supplies the optional destinations and service restrictions for that UID. Linux permissions still apply and Guardrail can further deny covered operations.
 - The socket defaults to `/run/agent-guardrail/agent.sock` and mode `0660`. The JSON request specifies `pid`, a positive `session_id`, and `allowed_domains` as hostnames or IP literals. The daemon validates the PID against kernel peer credentials and authorizes the UID and destinations through the required root-managed registration policy. A successful response is `{"status":"protected"}`. Run the daemon and agent in the host PID namespace.
-- Enroll before running agent code or spawning children. The policy applies until process exit. Surviving descendants retain file enforcement and lose allowlisted egress after the root's registration is reaped. DNS results are snapshotted at enrollment.
+- For **explicit enrollment**, start the launcher or SDK before spawning children, or use the configured Kubernetes OCI hook. Surviving descendants retain file enforcement and lose allowlisted egress after the root's registration is reaped. DNS results are snapshotted at enrollment.
 - Layer 3 checks new IPv4 and IPv6 `connect()` calls against the resolved address allowlist; loopback is allowed. Tagged-session sends are rechecked at send time, including IPv6 and explicit datagram destinations. Managed mode checks covered IP sends for unlabeled sessions too, including explicit datagrams and existing sockets. Hostname ambiguity on shared IPs still requires an egress gateway for hostname-level authorization.
 - File enforcement applies to `.env` basenames at open time. The TLS audit examines the first 512 bytes of each OpenSSL `SSL_write` or `SSL_write_ex` independently. Alerts are observational and omit raw request data.
 - Protection lasts while the daemon is attached. The PID map, allowlist, quarantine map, and event buffer have fixed capacities. Per-enrollment event drops and process-tracking failures are counted. Standalone mode uses PID lineage and may lose coverage after a failed child insertion. Managed mode applies the policy directly to the enrolled cgroup.
@@ -456,7 +494,7 @@ The verifier prints the linked kernel denial, its supporting application report,
 
 ## Standalone security console
 
-The React console, Go evidence API, and PostgreSQL run as separate services. Linux nodes and Kubernetes collectors continue to enforce policy and seal receipts locally. Import completed receipts through the console or the API to investigate them centrally.
+The React console, Go control-plane API, and PostgreSQL run as separate services. Linux collectors enforce policy and seal receipts locally. One console can manage multiple collectors and show incidents from multiple hosts, including hosts that enforce local policy files. Import completed receipts through the UI or the API. Add a trusted copy of each collector's `signing.pub` to the console trust directory before importing its receipts.
 
 ### Run with Docker Compose
 
@@ -549,7 +587,7 @@ Open http://127.0.0.1:5173 and sign in with the contents of `operator-token.txt`
 }
 ```
 
-Use the collector's actual file path. If a policy already has a `paths` array, append the entry there. The collector also has a built-in rule for filenames ending in `.env`. Saving a revision prepares deployment files. See [how to apply them on Linux](#author-and-deploy-a-policy-profile).
+Use the collector's actual file path. If a policy already has a `paths` array, append the entry there. The collector also has a built-in rule for filenames ending in `.env`. Saving a revision makes it available to connected collectors and creates exportable files for standalone deployment. [Policy deployment](#author-and-deploy-a-policy-profile)
 
 Use **Import receipt** with a signed receipt and its corresponding trusted public key configured on the API. Open the imported receipt in **Incident Explorer** to review its findings and evidence or download the signed original.
 
@@ -557,18 +595,20 @@ Use **Import receipt** with a signed receipt and its corresponding trusted publi
 
 ### Author and deploy a policy profile
 
-Open **Policies** as an operator and create a named profile. Readers can review and download saved revisions. The editor groups the collector settings by layer.
+Open **Policies** as an operator and create a named profile. Readers can review and download saved revisions. The editor separates **Enrollment** and **Egress** into JSON tabs. The ⓘ buttons show defaults and examples for all eight layers.
 
 | Layers | UI settings | Export |
 | --- | --- | --- |
-| 1 | Selected host UIDs, cgroup roots and Kubernetes profile UID | `runtime.json` |
+| 1 | Selected host UIDs, cgroup roots, and Kubernetes profile UID | `runtime.json` |
 | 3 | Principal destinations and TCP/UDP services | `registration.json` |
 | 2 and 6 | Protected paths, labels, extended-attribute sources, trusted receivers and sensitive source ranges | `sensitivity.json` |
 | 4 and 5 | TLS audit, OpenSSL library path, custom TLS patterns and signed receipt directory | `runtime.json` |
 | 7 | Managed devices, UID profiles, approved devices, runtime libraries, observation thresholds and audit controls | `gpu.json` |
 | 8 | Runtime findings and an optional OSV advisory snapshot entered as JSON or an existing collector path | `runtime.json`, optional `osv.json` |
 
-The API saves immutable revisions and validates the exported schema. Review the change against the target host's files, devices, runtimes and cgroup layout before deploying. Install the selected files in a root-owned directory, mode `0640`, readable by the collector or its worker. Configure the daemon with the matching options.
+The API saves immutable revisions and validates the policy schema. Edit a JSON entry to replace it. Use **Add policy** and fill in the new entry to extend a list. **Delete** removes one entry. **Clear layer policies** removes editable settings for the selected layer, and **Reset receipt directory** restores the default output path. Save the revision to publish the draft. Connected collectors fetch it automatically. Review paths, devices, library locations, and cgroups against each target host.
+
+For manual file deployment, install the exported files in a root-owned directory with mode `0640`, readable by the collector or its worker. Configure the daemon with the matching options.
 
 ```text
 -registration-policy /etc/agent-guardrail/registration.json
@@ -577,23 +617,27 @@ The API saves immutable revisions and validates the exported schema. Review the 
 -gpu-policy /etc/agent-guardrail/gpu.json
 ```
 
-Each line shows a daemon argument and its value. Include the sensitivity and accelerator options only when those files are present. In systemd deployments preserve existing arguments for privileges, listener settings, and the worker identity. Where the runtime JSON owns a setting, remove the corresponding explicit CLI flag. Explicit flags take precedence. The OCI hook continues to use the Kubernetes cgroup root in its own runtime configuration. Apply through your deployment process and restart collectors within a maintenance window. Re-enroll managed workloads or recreate selected Pods as appropriate. For rollback, deploy the files from the previous saved revision. The UI and API track saved versions. Deployment status comes from the target environment.
+Each line shows a daemon argument and its value. Include the sensitivity and accelerator options when those files are present. In manual systemd deployments preserve arguments for privileges, listener settings, and the worker identity. Where runtime JSON owns a setting, remove the corresponding explicit CLI flag. Explicit flags take precedence. The OCI hook uses the Kubernetes cgroup root in its own runtime configuration. Restart manually configured collectors to load the files and re-enroll managed workloads or recreate selected Pods as appropriate. Roll back by redeploying an earlier export. For connected collectors, save the desired earlier settings as a new revision.
 
 Built-in rules such as covered `.env` protection and Layer 8 detector logic are part of the collector. The signed-receipt database uses its own trust directory and retention settings.
 
-Use the layer switches to pause policy during an incident. For example, turn off **Enable filesystem protection** to pause both custom path denials and the built-in `.env` block. The switches preserve saved rules. **Clear layer policies** removes the layer’s editable rules. Save a revision after either action. Each connected collector assigned to the profile applies the revision on its next successful check-in. Use **Linux collectors** to confirm the active revision before proceeding. Turn the layer back on and save another revision to restore it.
+Use the layer switches to pause policy during an incident. For example, turn off **Enable filesystem protection** to pause file monitoring, custom path denials, and the built-in `.env` block. Clearing custom paths leaves the built-in rule active while filesystem protection is enabled. The switches preserve saved rules and store the paused layer numbers in `disabled_layers` in `runtime.json`. Save after changing a switch, confirm the active revision under **Linux collectors**, and save another revision after turning the layer back on. [Layer switch behavior](DESIGN.md#live-rollout-and-layer-switches)
 
 Enrollment is the scope for the other layers. Turning it off pauses monitoring and enforcement for enrolled workloads and prevents new enrollment. Turning it back on resumes coverage for workloads that are still enrolled. Pausing signed receipt capture skips activity during the pause and suppresses receipts for sessions that end during it. Live TLS and runtime findings continue if those layers remain enabled.
 
 #### Connect a Linux collector to the console
 
-Under **Policies → Linux collectors**, register the collector against one saved profile and copy the credential JSON. Use the console HTTPS URL reachable from the collector. Save the file on the Linux host with owner root and mode `0600`, then start the collector in root mode.
+Register each Linux collector once under **Policies → Linux collectors**. Select one saved profile and enter the control-plane URL from the collector host's point of view. Use a reachable HTTPS endpoint for another host. The localhost URL shown by the local UI refers to the machine running the collector. An HTTP loopback endpoint works for same-host development or a local SSH tunnel. Separate collectors can share a profile, or use separate profiles for host-specific UIDs and rules.
+
+Copy the credential JSON when shown and save it on the Linux host at `/etc/agent-guardrail/collector.json` with owner root and mode `0600`. Start the collector in root mode.
 
 ```sh
 sudo /usr/local/sbin/agent-guardrail -collector-config /etc/agent-guardrail/collector.json
 ```
 
-In this mode the assigned profile supplies the policy settings. The collector fetches the profile at startup and periodically checks for revisions. The console shows the latest saved revision, the revision applied by each collector, and any update error. In console-managed mode the verification key stays at `/var/lib/agent-guardrail/receipts/signing.pub` when the receipt output directory changes. Protected paths, file labels, trusted receivers, sensitive source ranges, TLS sampling settings and custom patterns, the signed receipt directory, and Layer 8 settings and OSV advisories can apply while the collector is running. The selected UID list and egress rules for automatically monitored UIDs also update live. A changed UID allowlist starts a new signed recording for that UID. Egress authorization changes also apply to running launcher and OCI enrollments. A running session keeps its original requested destination ceiling and DNS snapshot. Removing a principal revokes IP egress for its active explicit sessions. Eligible receipts include the effective egress grant fingerprint when a revision updates those sessions. Enrollment root changes apply to new registrations. Existing cgroup enrollments keep their original pinned scope. Accelerator changes replace device grants and runtime probes together. An active session can still report overages after a probe change, but automatic termination is suppressed when earlier allocations are unavailable. Automatic UID monitoring checks the host UID in the kernel and tracks forks from enrolled processes.
+The collector fetches its profile at startup and checks for changes about every 30 seconds. The **Linux collectors** panel shows one row per credential. **Active r0 / Latest r1 · Offline** on a new row means the collector has yet to report an applied revision. **Active r2 / Latest r2 · Online** means revision 2 is in effect. A pending update or collector error appears on that row. For the next change, edit the assigned profile and select **Save revision**. The collector keeps enforcing its last applied policy if a later revision fails validation or the control plane becomes unavailable.
+
+Enrollment, egress, filesystem rules, TLS audit, receipt capture and output, sensitivity, accelerators, and Layer 8 findings can change while the collector is running. The signing public key stays at `/var/lib/agent-guardrail/receipts/signing.pub` when the receipt directory changes. Policy check-ins carry revisions and status. Import sealed receipts separately to see incidents from each collector. [Rollout design and scope](DESIGN.md#live-rollout-and-layer-switches)
 
 #### Apply exported policy files with systemd
 
@@ -639,10 +683,10 @@ In **Policies → TLS & signed receipts**, enter a JSON array in **Custom TLS pa
 
 The policy supports up to 32 custom rules. Use a unique label of up to 48 uppercase letters, digits, or underscores, starting with a letter. A pattern can use up to 256 bytes. Omit `match` or use `literal` for exact text, or use `regex` for a Go regular expression. Keep credential values out of the policy because the exported configuration contains the pattern text.
 
-Save the revision, export `runtime.json`, and deploy it to the Linux collector with TLS audit enabled. The collector checks the built-in rules first, followed by custom rules in order. The first matching label appears in the audit log and signed receipt. Each check samples up to 512 bytes of one hooked OpenSSL write, and a match produces audit evidence while the write continues.
+Save the revision with TLS audit enabled. Connected collectors receive it on check-in. For manual deployment, export and install `runtime.json`. The collector checks the built-in rules first, followed by custom rules in order. The first matching label appears in the audit log and signed receipt. Each check samples up to 512 bytes of one hooked OpenSSL write, and a match produces audit evidence while the write continues.
 
 ### Include an OSV snapshot with a policy revision
 
-Under **Policies → Runtime findings**, enable **Collect runtime findings** and paste an OSV JSON array into **OSV advisory snapshot JSON**. The example button shows Python and Maven package identifiers with explicitly listed affected versions. Save the revision and download both `runtime.json` and `osv.json`. Install the snapshot at `/etc/agent-guardrail/osv.json` on the Linux collector so the path in the exported runtime config resolves at startup. Ensure the collector’s worker can read the file.
+Under **Policies → Runtime findings**, enable **Collect runtime findings** and paste an OSV JSON array into **OSV advisory snapshot JSON**. The example shows Python and Maven package identifiers with explicitly listed affected versions. Save the revision to deliver the bundled snapshot to connected collectors. For manual deployment, export both `runtime.json` and `osv.json`. Install the snapshot at `/etc/agent-guardrail/osv.json` so the exported runtime path resolves, and ensure the collector's worker can read it.
 
 If you manage the snapshot separately, expand **Use a file already on the collector** and supply its absolute path. Runtime matching requires an application report with an exact ecosystem, package name, and version.
