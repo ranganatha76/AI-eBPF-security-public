@@ -561,7 +561,8 @@ Open **Policies** as an operator and create a named profile. Readers can review 
 
 | Layers | UI settings | Export |
 | --- | --- | --- |
-| 1 and 3 | Standalone and Kubernetes cgroup roots, Kubernetes profile UID, principal destinations and TCP/UDP services | `runtime.json`, `registration.json` |
+| 1 | Selected host UIDs, cgroup roots and Kubernetes profile UID | `runtime.json` |
+| 3 | Principal destinations and TCP/UDP services | `registration.json` |
 | 2 and 6 | Protected paths, labels, extended-attribute sources, trusted receivers and sensitive source ranges | `sensitivity.json` |
 | 4 and 5 | TLS audit, OpenSSL library path, custom TLS patterns and signed receipt directory | `runtime.json` |
 | 7 | Managed devices, UID profiles, approved devices, runtime libraries, observation thresholds and audit controls | `gpu.json` |
@@ -579,6 +580,16 @@ The API saves immutable revisions and validates the exported schema. Review the 
 Each line shows a daemon argument and its value. Include the sensitivity and accelerator options only when those files are present. In systemd deployments preserve existing arguments for privileges, listener settings, and the worker identity. Where the runtime JSON owns a setting, remove the corresponding explicit CLI flag. Explicit flags take precedence. The OCI hook continues to use the Kubernetes cgroup root in its own runtime configuration. Apply through your deployment process and restart collectors within a maintenance window. Re-enroll managed workloads or recreate selected Pods as appropriate. For rollback, deploy the files from the previous saved revision. The UI and API track saved versions. Deployment status comes from the target environment.
 
 Built-in rules such as covered `.env` protection and Layer 8 detector logic are part of the collector. The signed-receipt database uses its own trust directory and retention settings.
+
+#### Connect a Linux collector to the console
+
+Under **Policies → Linux collectors**, register the collector against one saved profile and copy the credential JSON. Use the console HTTPS URL reachable from the collector. Save the file on the Linux host with owner root and mode `0600`, then start the collector in root mode.
+
+```sh
+sudo /usr/local/sbin/agent-guardrail -collector-config /etc/agent-guardrail/collector.json
+```
+
+In this mode the assigned profile supplies the policy settings. The collector fetches the profile at startup and periodically checks for revisions. The console shows the latest saved revision, the revision applied by each collector, and any update error. In console-managed mode the verification key stays at `/var/lib/agent-guardrail/receipts/signing.pub` when the receipt output directory changes. Protected paths, file labels, trusted receivers, sensitive source ranges, TLS sampling settings and custom patterns, the signed receipt directory, and Layer 8 settings and OSV advisories can apply while the collector is running. The selected UID list and egress rules for automatically monitored UIDs also update live. A changed UID allowlist starts a new signed recording for that UID. Egress authorization changes also apply to running launcher and OCI enrollments. A running session keeps its original requested destination ceiling and DNS snapshot. Removing a principal revokes IP egress for its active explicit sessions. Eligible receipts include the effective egress grant fingerprint when a revision updates those sessions. Enrollment root changes apply to new registrations. Existing cgroup enrollments keep their original pinned scope. Accelerator changes replace device grants and runtime probes together. An active session can still report overages after a probe change, but automatic termination is suppressed when earlier allocations are unavailable. Automatic UID monitoring checks the host UID in the kernel and tracks forks from enrolled processes.
 
 #### Apply exported policy files with systemd
 
