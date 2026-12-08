@@ -581,6 +581,10 @@ Each line shows a daemon argument and its value. Include the sensitivity and acc
 
 Built-in rules such as covered `.env` protection and Layer 8 detector logic are part of the collector. The signed-receipt database uses its own trust directory and retention settings.
 
+Use the layer switches to pause policy during an incident. For example, turn off **Enable filesystem protection** to pause both custom path denials and the built-in `.env` block. The switches preserve saved rules. **Clear layer policies** removes the layer’s editable rules. Save a revision after either action. Each connected collector assigned to the profile applies the revision on its next successful check-in. Use **Linux collectors** to confirm the active revision before proceeding. Turn the layer back on and save another revision to restore it.
+
+Enrollment is the scope for the other layers. Turning it off pauses monitoring and enforcement for enrolled workloads and prevents new enrollment. Turning it back on resumes coverage for workloads that are still enrolled. Pausing signed receipt capture skips activity during the pause and suppresses receipts for sessions that end during it. Live TLS and runtime findings continue if those layers remain enabled.
+
 #### Connect a Linux collector to the console
 
 Under **Policies → Linux collectors**, register the collector against one saved profile and copy the credential JSON. Use the console HTTPS URL reachable from the collector. Save the file on the Linux host with owner root and mode `0600`, then start the collector in root mode.
