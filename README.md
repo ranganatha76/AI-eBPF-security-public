@@ -75,11 +75,11 @@ sudo ./agent-guardrail \
 
 Leave the collector running. Start the workload normally as that account. Processes already running under the UID pick up the policy on their next covered operation. The kernel hooks look up the host UID directly and track forks. This path needs no workload socket request or launcher. The empty principal list blocks covered non-loopback egress while network egress enforcement is enabled. Add a principal for UID `501` with the actual destinations the workloads need before selecting a UID that requires network access.
 
-For the same behavior with live UI updates, set `{"monitor_uids": [501]}` in **Workload enrollment**, configure destinations in **Network egress**, and save the profile assigned to the running collector.
+For live UI updates, open the assigned profile’s **Workload enrollment** tab and select the Linux collector. In **Enroll by UID**, enter `{"monitor_uids": [501]}` and click **Save UID list**. The collector applies the list at check-in. Configure destinations in the profile’s **Network egress** tab and save that separately as a profile revision. **Clear UID list** empties the draft. Save it to remove UID monitoring on the selected collector.
 
 ### Enroll a running process by PID
 
-In a saved policy profile, open **Workload enrollment → Enroll by PID**. Enter one host PID or a JSON batch such as `{"pids":[1234,5678]}`, then choose **Monitor processes**. Guardrail uses the only online PID-capable collector automatically. If several are online, select the collector that runs the processes. Requests can contain up to 16 distinct non-root process IDs.
+In a saved policy profile, open **Workload enrollment → Enroll by PID**. Select the Linux collector that runs the processes. If only one collector is assigned to the profile, Guardrail selects it automatically. Enter one host PID or a JSON batch such as `{"pids":[1234,5678]}`, then choose **Monitor processes**. Requests can contain up to 16 distinct non-root process IDs.
 
 **Active and pending** shows root PIDs being enrolled or monitored. Expand **Recent history** to review finished or failed enrollments. Failures from the latest request also appear beside the form.
 
@@ -516,7 +516,7 @@ The verifier prints the linked kernel denial, its supporting application report,
 
 ## Registration and policy scope
 
-- **Automatic UID monitoring** applies to every process with a selected host UID and tracks forks. The **Workload enrollment** editor supplies `monitor_uids`. The **Network egress** editor supplies the optional destinations and service restrictions for that UID. Linux permissions still apply and Guardrail can further deny covered operations.
+- **Automatic UID monitoring** applies to every process with a selected host UID and tracks forks. **Enroll by UID** saves the list for one collector. The assigned profile’s **Network egress** editor supplies any destinations and service restrictions for that UID. Linux permissions still apply and Guardrail can further deny covered operations.
 - The socket defaults to `/run/agent-guardrail/agent.sock` and mode `0660`. The JSON request specifies `pid`, a positive `session_id`, and `allowed_domains` as hostnames or IP literals. The daemon validates the PID against kernel peer credentials and authorizes the UID and destinations through the required root-managed registration policy. A successful response is `{"status":"protected"}`. Run the daemon and agent in the host PID namespace.
 - For **explicit enrollment**, start the launcher or SDK before spawning children, or use the configured Kubernetes OCI hook. Surviving descendants retain file enforcement and lose allowlisted egress after the root's registration is reaped. DNS results are snapshotted at enrollment.
 - Network egress checks new IPv4 and IPv6 `connect()` calls against the resolved address allowlist; loopback is allowed. Tagged-session sends are rechecked at send time, including IPv6 and explicit datagram destinations. Managed mode checks covered IP sends for unlabeled sessions too, including explicit datagrams and existing sockets. Hostname ambiguity on shared IPs still requires an egress gateway for hostname-level authorization.
@@ -648,7 +648,7 @@ Open **Policies** as an operator and create a named profile. Readers can review 
 
 | Policy section | UI settings | Export |
 | --- | --- | --- |
-| Workload enrollment | Selected host UIDs, cgroup roots, and Kubernetes profile UID | `runtime.json` |
+| Workload enrollment | Profile cgroup roots and Kubernetes profile UID, plus UID and PID enrollment for the selected collector | `runtime.json` for profile settings |
 | AI agents | Automatic process discovery and discovered roots | `runtime.json` |
 | Network egress | Principal destinations and TCP/UDP services | `registration.json` |
 | File protection | Paths denied to monitored workloads | `sensitivity.json` |

@@ -107,7 +107,7 @@ flowchart LR
   Workload -->|"Covered file and network operations"| Kernel
 ```
 
-For **every process under UID `501`**, select `501` in the UI's **Workload enrollment** tab or in the local `runtime.json` under `monitor_uids`. Once the collector applies the policy, the kernel identifies those processes on their next covered operation. The workload starts normally. Automatic monitoring uses the UID selection even when there is no matching Egress principal. While Egress enforcement is on, an empty grant blocks covered non-loopback traffic.
+For **every process under UID `501`**, select the host’s collector in **Workload enrollment**, add `501` in **Enroll by UID**, and save the UID list. In local-file mode, set `monitor_uids` in `runtime.json`. Once the collector applies the selection, the kernel identifies those processes on their next covered operation. The workload starts normally. Automatic monitoring uses the UID selection even when there is no matching Egress principal. While Egress enforcement is on, an empty grant blocks covered non-loopback traffic.
 
 For **one workload and its children**, leave its UID out of automatic monitoring if you want to avoid covering unrelated processes under that account. Authorize the UID in **Network egress** or in local `registration.json`. Start the collector and then start the workload through the launcher. The collector checks the launcher's actual Linux PID and UID and installs the policy before returning a successful enrollment response.
 
@@ -132,12 +132,12 @@ For Kubernetes, an administrator can enter `2000` in both **Kubernetes profile U
 
 ### Author, export, and deploy
 
-The console stores named profiles as immutable revisions. **Workload enrollment** selects host UIDs and optional cgroup roots, while **Network egress** assigns destinations and services to UID principals. Add appends a rule to a draft list, editing the JSON replaces its contents, Delete removes one entry, and Clear removes the selected section's editable policy. Save publishes the complete draft, with each layer switch stored in `runtime.json`. The API validates the portable schema. The collector resolves the host's own paths, interfaces to runtime libraries, cgroups, and devices. For manual file deployment, explicit daemon flags take precedence over matching JSON fields.
+The console stores named profiles as immutable revisions. **Workload enrollment** configures profile cgroup roots and provides collector-specific UID and PID enrollment. **Network egress** assigns destinations and services to UID principals in the profile. **Save revision** publishes the complete profile draft, with each layer switch stored in `runtime.json`. **Save UID list** changes only the selected collector’s UID revision. The API validates both inputs. The collector resolves the host's own paths, interfaces to runtime libraries, cgroups, and devices. For manual file deployment, explicit daemon flags take precedence over matching JSON fields.
 
 | File | Example input | Who consumes it |
 | --- | --- | --- |
 | `registration.json` | UID `1000` may request `api.example.com` using `tcp:443` | The registration server |
-| `runtime.json` | `monitor_uids`, cgroup roots, Kubernetes UID, `disabled_layers`, TLS patterns, and receipt directory | Collector startup and live rollout |
+| `runtime.json` | Cgroup roots, Kubernetes UID, `disabled_layers`, TLS patterns, and receipt directory. Local-file collectors can also use `monitor_uids` | Collector startup and live rollout |
 | `sensitivity.json` | Deny a secret file and label a customer file | The Linux sensitivity loader |
 | `gpu.json` | Manage a device and permit a chosen UID to open it | The Linux accelerator loader |
 | `osv.json` | Exported snapshot of exact affected package versions | Runtime findings, loaded from the bundle or a local file |
@@ -181,7 +181,7 @@ sequenceDiagram
   end
 ```
 
-The initial fetch loads the policy before attaching hooks. The poller uses a staggered initial check-in and approximately 30-second jittered polls. An unchanged ETag returns 304, and the collector still reports its active revision. Successful rollout replaces staged lookup snapshots and probe selections. A rejected update leaves the last applied policy in effect and can be retried at a later poll. The UI considers a collector online when it has reported status in the last two minutes. This status describes check-ins, while the active revision and apply error show the deployment result. A record with active revision 0 has yet to report an applied revision. [Collector status API](controlplane/collectors.go) · [Revision apply](internal/daemon/deployment_linux.go)
+The initial fetch loads the policy before attaching hooks. The poller uses a staggered initial check-in and approximately 30-second jittered polls. The ETag identifies the profile revision and the collector’s UID revision. A 304 leaves both selections in effect, and the collector still reports both active revisions. A rejected update leaves the last applied policy in effect and can be retried at a later poll. The UI considers a collector online when it has reported status in the last two minutes. The active revisions and apply error show the deployment result. A record with active profile revision 0 has yet to report an applied profile. [Collector status API](controlplane/collectors.go) · [Revision apply](internal/daemon/deployment_linux.go)
 
 The deployment path uses map-in-map snapshots for automatic UID membership, explicit egress grants, file and sensitivity rules, and accelerator policy. File and egress enforcement flags travel with the sensitivity snapshot. TLS audit updates stage probe links before switching the active slot. Accelerator probes are scoped to a generation so stale observations cannot trigger a response under a newer policy. Signed receipt capture and Runtime findings processing use live recorder settings. Paused rules stay in the profile, and enabling the layer republishes its configured behavior. [Layer effects](DESIGN.md#live-rollout-and-feature-switches) · [UID maps](internal/kernel/policy_linux.go) · [Audit slots](internal/kernel/audit_linux.go) · [Accelerator staging](internal/kernel/gpu_update_linux.go)
 
@@ -640,7 +640,8 @@ Console requests use reader or operator bearer tokens. Readers view or download 
 | `GET /api/collectors` | Reader or operator | List collector assignments, online status, latest and active revisions, and last apply error |
 | `POST /api/collectors` | Operator | Register a collector against a saved profile and return its one-time credential |
 | `DELETE /api/collectors/{id}` | Operator | Revoke the credential for subsequent requests |
-| `GET /api/collector/{id}/policy` | Assigned collector | Fetch the latest assigned bundle or receive HTTP 304 for an unchanged ETag |
+| `PUT /api/collectors/{id}/monitor-uids` | Operator | Replace or clear one collector’s UID list using its base UID revision |
+| `GET /api/collector/{id}/policy` | Assigned collector | Fetch the assigned profile and the collector’s UID list, or receive HTTP 304 for an unchanged ETag |
 | `POST /api/collector/{id}/status` | Assigned collector | Report active revision and optional error and update the check-in time |
 
 The local socket authenticates Linux peers. The policy API stores the requested revision, and the Linux collector installs the active kernel state. The status API does not carry incident data. Operators import sealed files through the receipt API. [Socket interface](internal/registration/server_linux.go) · [Policy API](controlplane/policies.go) · [Collector API](controlplane/collectors.go)

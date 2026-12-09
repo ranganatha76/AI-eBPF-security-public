@@ -785,7 +785,7 @@ Operators author versioned profiles in the console. Enrollment and Egress have s
 
 ### Live rollout and feature switches
 
-Register each collector once with a credential tied to one saved profile. Several collectors can share a profile. They enforce locally and report their applied revision independently. The collector requests its assigned bundle at startup and polls about every 30 seconds. Unchanged revisions use an ETag and return HTTP 304. The collector verifies the bundle hash and stages host-specific rules before publishing. A failed revision is reported and the previous policy stays active. A collector needs its first successful fetch to start in console-managed mode. Once running, it keeps the last applied policy through control-plane outages.
+Register each collector once with a credential tied to one saved profile. Several collectors can share a profile, and each registration has a separate UID list. The collector requests its assigned profile and UID list at startup and polls about every 30 seconds. The ETag changes when either revision changes. The collector verifies the profile hash and stages host-specific rules before publishing. It reports both applied revisions. A failed update leaves the previous policy active. A collector needs its first successful fetch to start in console-managed mode. Once running, it keeps the last applied policy through control-plane outages.
 
 ```mermaid
 sequenceDiagram
