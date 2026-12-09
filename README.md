@@ -81,6 +81,8 @@ For the same behavior with live UI updates, set `{"monitor_uids": [501]}` in **W
 
 In a saved policy profile, open **Workload enrollment → Enroll by PID**. Enter one host PID or a JSON batch such as `{"pids":[1234,5678]}`, then choose **Monitor processes**. Guardrail uses the only online PID-capable collector automatically. If several are online, select the collector that runs the processes. Requests can contain up to 16 distinct non-root process IDs.
 
+**Active and pending** shows root PIDs being enrolled or monitored. Expand **Recent history** to review finished or failed enrollments. Failures from the latest request also appear beside the form.
+
 The collector validates each process during its next check-in and reports its name, owner UID, start time, and enrollment status. Choose **Preview** when you want to review the identity and confirm each PID before monitoring starts.
 
 The collector applies the assigned profile to the selected root and its existing and new descendants. Displayed entries identify only the root. The enrollment ends when the root exits, and a reused PID or restarted collector requires a new enrollment request. This is a temporary collector action and does not create a saved policy revision. The process owner's UID selects the egress principal. When enabled, network egress enforcement blocks covered non-loopback egress if the profile supplies no matching grant.
