@@ -829,6 +829,16 @@ Discovered roots report an enrollment identifier generated with 128 random bits,
 
 The Workloads console reads discovered processes in pages of up to 25 rows. The API filters by agent, PID, UID, collector, or profile, and uses the collector ID and PID as a continuation cursor. An open workload page polls only that enrollment and checks its discovery instance ID before showing its current status. The collector and manual enrollment views can fetch collector metadata without agent inventories. The current query reads each collector's bounded inventory from PostgreSQL JSON; filtered fleet searches still need load testing. [Workload API](controlplane/workloads.go)
 
+### Full workload profile assignment
+
+The control-plane API can save draft assignments scoped to one collector. A draft targets a collector-reported discovery enrollment, an exact systemd unit, or an exact Kubernetes namespace and Pod. Process drafts use the discovery enrollment ID, so a reused PID cannot select the previous process’s draft. The control plane validates named profiles and serializes draft edits with a revision check. Drafts are stored independently of the collector's effective policy.
+
+The kernel can select a staged file, sensitivity, egress-control, and audit snapshot by enrollment. Slot zero is the default, and several process trees can share a slot. The Lima integration test uses three scoped slots and one default. It exercises inherited rules, live replacement and removal, TCP and UDP service checks, sensitive data egress, and per-tree TLS and runtime findings observations. TLS observation also requires the collector's OpenSSL probes to be active. Enrollment taint remains per tree, and captured labels on files preserve their meaning when another workload reads them.
+
+Activation still requires verified delivery of named profile revisions, selection for each running enrollment, and applied revision reporting. Network egress can reuse the existing per-session grant path. Accelerator policy needs profile-scoped grants and runtime accounting. TLS matchers, runtime findings detectors and signed receipt settings need per-workload configuration in userspace. Loaded probes, discovery and cgroup roots, and the signing identity are shared collector resources.
+
+Verify two processes under the same UID and collector with distinct full profiles. Exercise each switch and add, edit, and remove rules while both process trees run. Check previous revisions survive failed staging, and have the collector report the applied profile and revision per workload before exposing an activation action.
+
 ### Product development priorities
 
 | Goal | Guardrail work |
