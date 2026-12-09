@@ -77,6 +77,14 @@ Leave the collector running. Start the workload normally as that account. Proces
 
 For the same behavior with live UI updates, set `{"monitor_uids": [501]}` in **L1 · Enrollment**, configure destinations in **L3 · Egress**, and save the profile assigned to the running collector.
 
+### Enroll a running process by PID
+
+In a saved policy profile, open **L1 · Enrollment → Enroll by PID**. Enter one host PID or a JSON batch such as `{"pids":[1234,5678]}`, then choose **Monitor processes**. Guardrail uses the only online PID-capable collector automatically. If several are online, select the collector that runs the processes. Requests can contain up to 16 distinct non-root process IDs.
+
+The collector validates each process during its next check-in and reports its name, owner UID, start time, and enrollment status. Choose **Preview** when you want to review the identity and confirm each PID before monitoring starts.
+
+The collector applies the assigned profile to the selected root and its existing and new descendants. Displayed entries identify only the root. The enrollment ends when the root exits, and a reused PID or restarted collector requires a fresh preview. This is a temporary collector action and does not create a saved policy revision. The process owner's UID selects the egress principal. An enabled Layer 3 blocks covered non-loopback egress if the profile supplies no matching grant.
+
 ### Automatically discover AI agent process trees
 
 Open the assigned profile, select **AI agents** next to **Enrollment**, and turn on **Automatically discover AI agents**. Save the revision. The Linux collector scans for supported executable names and vendor launchers. Existing agents and their descendants become eligible for policy as the collector discovers them. The Linux fork hook tracks subsequent children and grandchildren. The UI shows each discovered root's PID and name under the reporting collector. Very short-lived processes may exit before the first scan.
