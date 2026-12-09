@@ -13,7 +13,7 @@ This guide follows a customer-support agent through the system. The agent runs u
 | [Policy and enrollment](#policy-and-enrollment) | How a saved policy becomes an active kernel rule |
 | [Live policy rollout](#live-policy-rollout) | How assigned collectors poll for revisions, apply switches, and report status |
 | [Inside the Linux kernel](#inside-the-linux-kernel) | How eBPF reads fields, makes a decision, and publishes an event |
-| [The eight layers](#the-eight-layers) | The purpose, APIs, state, examples, and limits of each layer |
+| [Security features](#security-features) | The purpose, APIs, state, examples, and limits of each feature |
 | [From signed file to PostgreSQL and the browser](#from-signed-file-to-postgresql-and-the-browser) | Import, verification, storage, search, and review |
 | [Operations and failure behavior](#operations-and-failure-behavior) | Limits, shutdown, rollout, and what still needs live testing |
 | [Kernel and library call reference](#kernel-and-library-call-reference) | Exact hooks, library symbols, return values, and the kernel-to-Go handoff |
@@ -107,9 +107,9 @@ flowchart LR
   Workload -->|"Covered file and network operations"| Kernel
 ```
 
-For **every process under UID `501`**, select `501` in the UI's **Enrollment** tab or in the local `runtime.json` under `monitor_uids`. Once the collector applies the policy, the kernel identifies those processes on their next covered operation. The workload starts normally. Automatic monitoring uses the UID selection even when there is no matching Egress principal. While Egress enforcement is on, an empty grant blocks covered non-loopback traffic.
+For **every process under UID `501`**, select `501` in the UI's **Workload enrollment** tab or in the local `runtime.json` under `monitor_uids`. Once the collector applies the policy, the kernel identifies those processes on their next covered operation. The workload starts normally. Automatic monitoring uses the UID selection even when there is no matching Egress principal. While Egress enforcement is on, an empty grant blocks covered non-loopback traffic.
 
-For **one workload and its children**, leave its UID out of automatic monitoring if you want to avoid covering unrelated processes under that account. Authorize the UID in **Egress** or in local `registration.json`. Start the collector and then start the workload through the launcher. The collector checks the launcher's actual Linux PID and UID and installs the policy before returning a successful enrollment response.
+For **one workload and its children**, leave its UID out of automatic monitoring if you want to avoid covering unrelated processes under that account. Authorize the UID in **Network egress** or in local `registration.json`. Start the collector and then start the workload through the launcher. The collector checks the launcher's actual Linux PID and UID and installs the policy before returning a successful enrollment response.
 
 On a **fresh Linux host**, the collector must be started once in either mode. For live UI management, register the collector, use its credential to start it, and wait for **Active revision** to match **Latest revision**. For local-file operation, start the collector with the local policies. The UI can still review sealed receipts from that host after import. [Fresh-host setup](README.md#build-and-run) · [Collector registration](README.md#connect-a-linux-collector-to-the-console) · [Launcher implementation](internal/registration/launch_linux.go)
 
@@ -132,7 +132,7 @@ For Kubernetes, an administrator can enter `2000` in both **Kubernetes profile U
 
 ### Author, export, and deploy
 
-The console stores named profiles as immutable revisions. **Enrollment** selects host UIDs and optional cgroup roots, while **Egress** assigns destinations and services to UID principals. Add appends a rule to a draft list, editing the JSON replaces its contents, Delete removes one entry, and Clear removes the selected layer's editable policy. Save publishes the complete draft, with each layer switch stored in `runtime.json`. The API validates the portable schema. The collector resolves the host's own paths, interfaces to runtime libraries, cgroups, and devices. For manual file deployment, explicit daemon flags take precedence over matching JSON fields.
+The console stores named profiles as immutable revisions. **Workload enrollment** selects host UIDs and optional cgroup roots, while **Network egress** assigns destinations and services to UID principals. Add appends a rule to a draft list, editing the JSON replaces its contents, Delete removes one entry, and Clear removes the selected section's editable policy. Save publishes the complete draft, with each layer switch stored in `runtime.json`. The API validates the portable schema. The collector resolves the host's own paths, interfaces to runtime libraries, cgroups, and devices. For manual file deployment, explicit daemon flags take precedence over matching JSON fields.
 
 | File | Example input | Who consumes it |
 | --- | --- | --- |
@@ -140,7 +140,7 @@ The console stores named profiles as immutable revisions. **Enrollment** selects
 | `runtime.json` | `monitor_uids`, cgroup roots, Kubernetes UID, `disabled_layers`, TLS patterns, and receipt directory | Collector startup and live rollout |
 | `sensitivity.json` | Deny a secret file and label a customer file | The Linux sensitivity loader |
 | `gpu.json` | Manage a device and permit a chosen UID to open it | The Linux accelerator loader |
-| `osv.json` | Exported snapshot of exact affected package versions | Layer 8, loaded from the bundle or a local file |
+| `osv.json` | Exported snapshot of exact affected package versions | Runtime findings, loaded from the bundle or a local file |
 | `profile.json` | A bundle containing the saved sections | The operator for export and review |
 
 The API accepts the saved base revision as an optimistic lock. A stale edit returns HTTP 409. For a console-managed rollback, submit the desired earlier policy contents as a new revision. For a local-file rollback, deploy an earlier export and restart the collector through its host deployment process. [Policy API](controlplane/policies.go) · [Host file loader](internal/policy/root_file_linux.go)
@@ -183,7 +183,7 @@ sequenceDiagram
 
 The initial fetch loads the policy before attaching hooks. The poller uses a staggered initial check-in and approximately 30-second jittered polls. An unchanged ETag returns 304, and the collector still reports its active revision. Successful rollout replaces staged lookup snapshots and probe selections. A rejected update leaves the last applied policy in effect and can be retried at a later poll. The UI considers a collector online when it has reported status in the last two minutes. This status describes check-ins, while the active revision and apply error show the deployment result. A record with active revision 0 has yet to report an applied revision. [Collector status API](controlplane/collectors.go) · [Revision apply](internal/daemon/deployment_linux.go)
 
-The deployment path uses map-in-map snapshots for automatic UID membership, explicit egress grants, file and sensitivity rules, and accelerator policy. File and egress enforcement flags travel with the sensitivity snapshot. TLS audit updates stage probe links before switching the active slot. Accelerator probes are scoped to a generation so stale observations cannot trigger a response under a newer policy. Signed receipt capture and Layer 8 processing use live recorder settings. Paused rules stay in the profile, and enabling the layer republishes its configured behavior. [Layer effects](DESIGN.md#live-rollout-and-layer-switches) · [UID maps](internal/kernel/policy_linux.go) · [Audit slots](internal/kernel/audit_linux.go) · [Accelerator staging](internal/kernel/gpu_update_linux.go)
+The deployment path uses map-in-map snapshots for automatic UID membership, explicit egress grants, file and sensitivity rules, and accelerator policy. File and egress enforcement flags travel with the sensitivity snapshot. TLS audit updates stage probe links before switching the active slot. Accelerator probes are scoped to a generation so stale observations cannot trigger a response under a newer policy. Signed receipt capture and Runtime findings processing use live recorder settings. Paused rules stay in the profile, and enabling the layer republishes its configured behavior. [Layer effects](DESIGN.md#live-rollout-and-feature-switches) · [UID maps](internal/kernel/policy_linux.go) · [Audit slots](internal/kernel/audit_linux.go) · [Accelerator staging](internal/kernel/gpu_update_linux.go)
 
 ### Enroll the workload before it runs tools
 
@@ -274,12 +274,12 @@ A map is a table shared by eBPF programs and authorized user-space code through 
 | `explicit_egress` | Active snapshot slot, then policy ID and rule key | Revised grants and revocation for live explicit enrollments | 8,192 rules per snapshot |
 | `quarantined_sessions` | Policy ID | Quarantine marker for covered operations | 10,240 |
 | `recordings` | Policy ID | Enrolled root PID, end time, event drops and process tracking failures | 10,240 |
-| `sensitivity_rules` | Active snapshot slot, then typed prefix | Layer switches, file and directory identities, IPv4 and IPv6 receivers, and IPv4 sources | 6,145 rules and settings entries per snapshot |
+| `sensitivity_rules` | Active snapshot slot, then typed prefix | Feature switches, file and directory identities, IPv4 and IPv6 receivers, and IPv4 sources | 6,145 rules and settings entries per snapshot |
 | `tagged_outputs` | Filesystem device and inode | Accumulated output labels | 65,536 |
 | `session_sensitivity` | Enrollment state ID | Combined sensitivity labels and state | 10,240 |
 | `gpu_policy` | Active snapshot slot, then rule kind, UID, and device | Live device gates, profile flags, and probe generation | 9,217 entries per snapshot |
 | `gpu_majors`, `gpu_devices`, `gpu_profiles`, `gpu_sessions` | Device major, profile and device, profile, or enrollment state ID | Static device rules and enrollment device state | 4,096, 4,096, 1,024, and 10,240 respectively |
-| `audit_controls` | Slot zero | Live TLS and Layer 8 flags and the selected TLS probe slot | 1 |
+| `audit_controls` | Slot zero | Live TLS and Runtime findings flags and the selected TLS probe slot | 1 |
 | `accel_pending_calls` | Calling thread identity | Device-library call arguments and pairing state | 10,240 |
 | `events` | Queue, with no lookup key | Fixed-size event records | 4 MiB ring |
 
@@ -298,7 +298,7 @@ For example, the Go decoder reads the destination port from bytes 64–65 and in
 
 ### From a binary event to a Go observation
 
-`ringbuf.Reader.ReadInto` reads the next binary record. The decoder checks its size, decodes the matching Go struct, and converts numeric event IDs into named actions and outcomes. For example, a socket denial becomes an `EGRESS_CONNECT` observation with `BLOCKED_BY_KERNEL`, a destination, and a rule such as `egress_service_allowlist`. The event reader clears its reusable raw sample after processing. The collector can write redacted audit messages and send the decoded observation to the in-memory recorder, GPU tracker, and Layer 8 rule engine as appropriate. [Ring reader](internal/daemon/run_linux.go) · [Event decoder](internal/audit/event.go)
+`ringbuf.Reader.ReadInto` reads the next binary record. The decoder checks its size, decodes the matching Go struct, and converts numeric event IDs into named actions and outcomes. For example, a socket denial becomes an `EGRESS_CONNECT` observation with `BLOCKED_BY_KERNEL`, a destination, and a rule such as `egress_service_allowlist`. The event reader clears its reusable raw sample after processing. The collector can write redacted audit messages and send the decoded observation to the in-memory recorder, GPU tracker, and Runtime findings rule engine as appropriate. [Ring reader](internal/daemon/run_linux.go) · [Event decoder](internal/audit/event.go)
 
 ```mermaid
 sequenceDiagram
@@ -322,9 +322,15 @@ sequenceDiagram
   G->>R: Append the observation when capture is active
 ```
 
-## The eight layers
+<a name="the-eight-layers"></a>
 
-### Layer 1. Process and workload containment
+## Security features
+
+The console uses the names below. Runtime configuration and evidence metadata use the [numeric feature IDs](DESIGN.md#what-the-features-address).
+
+<a name="layer-1-process-and-workload-containment"></a>
+
+### Workload enrollment
 
 **What it does.** Keep the rule attached when an enrolled program starts a child, starts another thread, or replaces its executable. With managed enrollment, the cgroup is the group of processes sharing the policy.
 
@@ -334,13 +340,15 @@ sequenceDiagram
 
 **Example.** An explicitly enrolled agent starts `cat`. The child uses the same workload policy when it opens a file. Explicit enrollment scopes coverage to that process tree or cgroup. With automatic UID monitoring, an unrelated process under the selected UID is covered too. Explicit recording normally ends with the enrolled root. An automatic UID recording can end when a policy revision replaces its grants or removes its membership, or when the collector shuts down. [Process hooks](bpf/guardrail.bpf.c) · [Registration lifecycle](internal/registration/server_linux.go) · [Cgroup containment](internal/registration/cgroup_linux.go)
 
-### Layer 2. Filesystem data loss prevention
+<a name="layer-2-filesystem-data-loss-prevention"></a>
+
+### File protection
 
 **What it does.** Deny covered access to standard OpenSSH host private keys, the Debian/Ubuntu snakeoil TLS private key, the collector’s signing key, and explicitly protected files or directories. Protect individual `.env` files by adding an explicit deny rule.
 
 **APIs and extracted fields.** `lsm/file_open` checks the resolved file’s inode and filesystem device against default and explicit rules and can inspect up to 32 ancestor directories. `bpf_d_path` attempts to produce an audit path when supported by the hook and recording context, with basename fallback. The displayed path can therefore be less detailed than the information used for the decision. `lsm/file_permission` and `lsm/mmap_file` recheck covered descriptor I/O and mappings. `fexit/vfs_read` and `fexit/vfs_write` record positive transfer lengths on covered calls.
 
-**Memory and behavior.** The Go sensitivity loader resolves an operator path to a device and inode, pins the object with an open descriptor, and installs typed rules into the active sensitivity snapshot. A file-identity rule follows the same object across hard links and renames. A replacement file at the same path has a new identity. Change and reload the relevant sensitivity policy for that replacement unless a protected directory already covers it. Reload the policy or restart the collector after rotating a default key. Turning off Layer 2 pauses the file gate and file observations while leaving Layer 6 independent.
+**Memory and behavior.** The Go sensitivity loader resolves an operator path to a device and inode, pins the object with an open descriptor, and installs typed rules into the active sensitivity snapshot. A file-identity rule follows the same object across hard links and renames. A replacement file at the same path has a new identity. Change and reload the relevant sensitivity policy for that replacement unless a protected directory already covers it. Reload the policy or restart the collector after rotating a default key. Turning off File protection pauses the file gate and file observations while leaving Sensitive data egress independent.
 
 **Example.** The following explicit rule denies the enrolled agent’s open of `/srv/app/.env` with `EPERM`. The receipt can report `protected_file`. The rule follows the same inode across renames.
 
@@ -354,17 +362,21 @@ sequenceDiagram
 
 This is entered under **Policies → File & data protection → Sensitivity policy JSON**. The file must exist on the collector host when the policy loads. Already mapped bytes and data already copied into process memory remain outside the covered file operations. [File hooks](bpf/guardrail.bpf.c) · [File permission hooks](bpf/sensitivity.bpf.h) · [Identity loader](internal/sensitivity/policy_linux.go)
 
-### Layer 3. Network egress
+<a name="layer-3-network-egress"></a>
+
+### Network egress
 
 **What it does.** Limit which network destinations an enrolled workload may connect to. Operators can optionally narrow the allowed TCP and UDP ports. An address allowlist describes where the workload may connect. It does not express what operation the remote server should accept.
 
 **APIs and extracted fields.** Go resolves approved hostnames at enrollment or when staging changed automatic UID grants. It accepts valid IP literals and bounds the number of configured and resolved addresses. `lsm/socket_connect` reads the address family, IP, port, and protocol when service rules apply. `lsm/socket_sendmsg` reads the connected peer or explicit datagram destination. Base address checks on covered sends apply to automatic UID, cgroup, and console-managed explicit enrollments. With local-file explicit enrollment, send coverage depends on the configured services or sensitivity policy. Loopback passes the base address check. Service rules can still reject a loopback port.
 
-**Memory and decision.** Go writes the resolved addresses into `allowed_egress` under the enrollment's policy ID and uses a separate map for the optional protocol and port list. An automatic UID with no principal has an empty non-loopback allowlist. For live explicit enrollments, the hook also consults a revision snapshot that intersects current operator grants with the enrollment's original requested addresses and DNS snapshot. A changed automatic UID grant stages a new recording and policy ID while the UID membership can remain active. The egress switch pauses these decisions on covered connections and sends. Layer 6 still consults receiver labels independently.
+**Memory and decision.** Go writes the resolved addresses into `allowed_egress` under the enrollment's policy ID and uses a separate map for the optional protocol and port list. An automatic UID with no principal has an empty non-loopback allowlist. For live explicit enrollments, the hook also consults a revision snapshot that intersects current operator grants with the enrollment's original requested addresses and DNS snapshot. A changed automatic UID grant stages a new recording and policy ID while the UID membership can remain active. The egress switch pauses these decisions on covered connections and sends. Sensitive data egress still consults receiver labels independently.
 
 **Example.** A test profile permits TCP port `18080` on loopback. A connect to `127.0.0.1:18080` passes the configured checks. A connect to `127.0.0.1:18081` fails the service rule even though it uses the same address. The corresponding receipt event can report `egress_service_allowlist`. The hook checks IP address and port. Several domains or applications can share that endpoint. [DNS resolver](internal/policy/resolve.go) · [Map installation](internal/kernel/policy_linux.go) · [Network hooks](bpf/guardrail.bpf.c) · [Send hook](bpf/sensitivity.bpf.h)
 
-### Layer 4. TLS audit and redaction
+<a name="layer-4-tls-audit-and-redaction"></a>
+
+### TLS audit
 
 **What it does.** Observe a bounded portion of plaintext passed to supported OpenSSL write functions before encryption, then keep redacted audit metadata.
 
@@ -391,19 +403,21 @@ sequenceDiagram
   Note over G: Record categorical audit metadata
 ```
 
-### Layer 5. Signed receipts and replay
+<a name="layer-5-signed-receipts-and-replay"></a>
+
+### Signed receipts
 
 **What it does.** Record what the collector observed during an enrollment and publish a signed JSON file. The record contains the policy ID, session information, available effective network settings, a timeline, and coverage information.
 
-**APIs and data.** `Recorder.Start` opens a recording keyed by policy ID. `Recorder.Record` accepts decoded observations. The Unix socket accepts optional SDK evidence for a verified active root peer, such as a reported tool call and result or a structured Layer 8 signal. The daemon marks evidence as application-reported. A signed report reflects what the collector received. Its signature does not turn an application claim into a kernel observation.
+**APIs and data.** `Recorder.Start` opens a recording keyed by policy ID. `Recorder.Record` accepts decoded observations. The Unix socket accepts optional SDK evidence for a verified active root peer, such as a reported tool call and result or a structured Runtime findings signal. The daemon marks evidence as application-reported. A signed report reflects what the collector received. Its signature does not turn an application claim into a kernel observation.
 
 **Memory and limits.** The recorder protects its sessions map and per-run timeline slices with a Go mutex. It allows up to 128 recordings, 4,096 entries per recording, and 32,768 buffered entries across recordings. Application evidence is limited to 2,048 bytes per payload and 256 KiB in aggregate per enrollment. New observations beyond the recorder’s capacity are counted as drops. The kernel ring’s drops are a separate measurement.
 
 **Seal and verify.** As each timeline step is encoded, its sequence number and previous hash are included in a SHA-256 hash. The collector records the capture end and drains queued events. If necessary it trims out-of-window kernel events and rebuilds hashes for the retained order. The final signed body includes the chain head and is signed with the collector’s Ed25519 key. The writer stages the private file, syncs it, links it at the final path, and syncs the directory. The recorder releases its buffered state after successful publication. On verification, the caller supplies a trusted public key and the verifier recomputes the timeline chain and signature.
 
-A connected collector can change where it seals receipts without changing its signing identity. During a Layer 5 pause, the recorder skips receipt observations and suppresses signed files for sessions that complete in the pause. Live Layer 8 detectors can still emit findings. The recorder resets correlation across the pause boundary so later evidence links refer to retained observations. [Recorder controls](internal/receipt/recorder.go)
+A connected collector can change where it seals receipts without changing its signing identity. While signed receipt capture is paused, the recorder skips receipt observations and suppresses signed files for sessions that complete in the pause. The runtime findings detector can still emit alerts. The recorder resets correlation across the pause boundary so later evidence links refer to retained observations. [Recorder controls](internal/receipt/recorder.go)
 
-**Example.** A reviewer opens a receipt containing an application-reported tool request, a kernel-recorded blocked connection, and a Layer 8 finding. The timestamp, decision, and rule help explain the run. The receipt signature can show that entries were preserved. The loss counters and capture end describe how much was observed. The CLI can display a verified timeline, reproduce the demo’s recorded responses, or return a previously recorded MCP result when the stored call details and arguments match. It does not run that live tool again. [Recording and seal](internal/receipt/recorder.go) · [SDK evidence and MCP replay](internal/receipt/evidence.go) · [Sign and publish](internal/receipt/signer.go) · [Verification](internal/receipt/replay.go)
+**Example.** A reviewer opens a receipt containing an application-reported tool request, a kernel-recorded blocked connection, and a runtime finding. The timestamp, decision, and rule help explain the run. The receipt signature can show that entries were preserved. The loss counters and capture end describe how much was observed. The CLI can display a verified timeline, reproduce the demo’s recorded responses, or return a previously recorded MCP result when the stored call details and arguments match. It does not run that live tool again. [Recording and seal](internal/receipt/recorder.go) · [SDK evidence and MCP replay](internal/receipt/evidence.go) · [Sign and publish](internal/receipt/signer.go) · [Verification](internal/receipt/replay.go)
 
 ```mermaid
 sequenceDiagram
@@ -421,11 +435,13 @@ sequenceDiagram
   G->>M: Release buffered recording after publication
 ```
 
-### Layer 6. Sensitivity labels and trusted receivers
+<a name="layer-6-sensitivity-labels-and-trusted-receivers"></a>
+
+### Sensitive data egress
 
 **What it does.** Treat an enrollment as sensitive after it accesses labeled data. The kernel can then limit where that workload sends. The built-in label names are `finance`, `customer_info`, and `credentials`. A label is a bit in a small numeric mask so multiple labels can be combined.
 
-**APIs and extracted fields.** The sensitivity loader reads configured file and directory rules and optional `user.sensitivity` extended attributes. It compiles allowed receiver ranges and sensitive source ranges. `file_open`, `file_permission`, and `mmap_file` can observe covered exposure to sensitive files. `socket_connect` can label an enrollment when it connects to a configured IPv4 sensitive source. `socket_connect` and `socket_sendmsg` then check whether the destination covers every label on that enrollment, along with applicable Layer 3 rules. The receiver check supports IPv4 and IPv6 prefixes.
+**APIs and extracted fields.** The sensitivity loader reads configured file and directory rules and optional `user.sensitivity` extended attributes. It compiles allowed receiver ranges and sensitive source ranges. `file_open`, `file_permission`, and `mmap_file` can observe covered exposure to sensitive files. `socket_connect` can label an enrollment when it connects to a configured IPv4 sensitive source. `socket_connect` and `socket_sendmsg` then check whether the destination covers every label on that enrollment, along with applicable Network egress rules. The receiver check supports IPv4 and IPv6 prefixes.
 
 **Memory and decision.** The kernel reads file labels by device and inode, adds applicable ancestor and output labels, and stores the result in `session_sensitivity` under the enrollment state ID. Automatic UID enrollment retains that state across egress revisions while the membership remains selected. Children share it. Covered writes can add labels to a regular output file so a later tracked reader can inherit those labels. The kernel can deny a covered write if it cannot preserve a required output label. Receiver rules use a longest-prefix lookup, with overlapping grants combined during staging. Runtime output labels live in kernel memory.
 
@@ -448,9 +464,11 @@ sequenceDiagram
   end
 ```
 
-### Layer 7. Accelerator access and runtime audit
+<a name="layer-7-accelerator-access-and-runtime-audit"></a>
 
-**What it does.** Control covered access to configured accelerator devices and record selected allocation, release, submission, and zero-fill activity. This layer has a kernel device gate and a Go telemetry tracker.
+### Accelerator access
+
+**What it does.** Control covered access to configured accelerator devices and record selected allocation, release, submission, and zero-fill activity. This feature has a kernel device gate and a Go telemetry tracker.
 
 **APIs and extracted fields.** The Linux loader resolves managed character devices to major and minor numbers. The major identifies the device driver group and the minor identifies a device entry within it. `file_open` applies the device gate. Covered ioctl, descriptor receipt, mapping, and I/O hooks provide additional checks. GPU library entry probes capture the call data needed for telemetry. A uretprobe pairs the return with the pending thread entry and emits the normalized operation for covered successful calls. A kernel return probe can observe `dma_buf_export` where configured and supported.
 
@@ -483,9 +501,11 @@ sequenceDiagram
   Note over T: Record a finding or optional configured response
 ```
 
-### Layer 8. Runtime vulnerability indicators
+<a name="layer-8-runtime-vulnerability-indicators"></a>
 
-**What it does.** Help a reviewer investigate selected security scenarios. Layer 8 is enabled by default. Use the layer switch to pause findings without clearing advisory settings. For local configuration, `disabled_layers` can include `8`, or use the existing `-layer8=false` or `"layer8": false` opts with no configured snapshot. The detector uses deterministic Go rules and a bounded correlation window. It can use kernel events, derived audit findings, and application reports. Findings provide audit evidence.
+### Runtime findings
+
+**What it does.** Help a reviewer investigate selected security scenarios. Runtime findings are enabled by default. Use the feature switch to pause findings without clearing advisory settings. For local configuration, `disabled_layers` can include `8`, or use the existing `-layer8=false` or `"layer8": false` opts with no configured snapshot. The detector uses deterministic Go rules and a bounded correlation window. It can use kernel events, derived audit findings, and application reports. Findings provide audit evidence.
 
 **APIs and detectors.** The `mmap_file` hook observes covered anonymous writable and executable mapping requests. `task_fix_setuid` observes a proposed change from nonroot to effective UID zero. Other inputs reuse process, file, network, TLS-derived, and accelerator observations. The SDK can submit `security_signal` over the Unix socket. Adapters can report a fixed category and an opaque request ID, or a package ecosystem, name, and version. The collector indexes the OSV snapshot by exact package version and checks reported package loads against it. A connected collector can replace the advisory index from a new bundled snapshot or a configured local path. The console also exports `osv.json` for manual deployment. [Kernel observers](bpf/layer8.bpf.h) · [Signal validation](internal/runtimefindings/signal.go) · [Advisory loader](internal/runtimefindings/advisory.go)
 
@@ -506,9 +526,9 @@ sequenceDiagram
 
 **In-memory correlation.** The recorder owns one engine per enrollment. Go stores recent external input, untrusted content, and deserialization timestamps and evidence IDs. An opaque request-ID map holds up to 64 recent requests. Correlation expires after 10 seconds of collector receipt time. The deduplication set permits up to 96 distinct findings per enrollment and counts further omitted candidates. Stable evidence IDs link findings to observations. Renderers turn those IDs into final signed sequence numbers after trimming, and leave a link absent if its evidence was not retained.
 
-**Evidence sources.** `kernel_observed` means a decoded kernel observation. `kernel_derived` means a derived result such as a redacted pattern or tracker finding. `application_reported` means the application supplied the signal. `correlated` means the rule matched recent context. The event’s kernel enforcement rule, when present, and the Layer 8 finding’s detector rule answer different questions. [Detector rules](internal/runtimefindings/engine.go) · [Signed report and links](internal/receipt/layer8.go)
+**Evidence sources.** `kernel_observed` means a decoded kernel observation. `kernel_derived` means a derived result such as a redacted pattern or tracker finding. `application_reported` means the application supplied the signal. `correlated` means the rule matched recent context. The event’s kernel enforcement rule, when present, and the runtime finding’s detector rule answer different questions. [Detector rules](internal/runtimefindings/engine.go) · [Signed report and links](internal/receipt/layer8.go)
 
-**Example.** A lab workload reports external input with request ID `req-17`, then attempts an unavailable-by-policy service. The kernel records `BLOCKED_BY_KERNEL`. Layer 8 can reference the denial and the earlier input report as supporting context. An opaque ID can correlate two application reports. The kernel connection itself does not carry that application-level ID in this implementation.
+**Example.** A lab workload reports external input with request ID `req-17`, then attempts an unavailable-by-policy service. The kernel records `BLOCKED_BY_KERNEL`. The runtime findings detector can reference the denial and the earlier input report as supporting context. An opaque ID can correlate two application reports. The kernel connection itself does not carry that application-level ID in this implementation.
 
 Optional offline CLI triage can send a limited set of categorical fields and verified finding references to local Ollama at `POST http://127.0.0.1:11434/api/chat`. It accepts only rankings for existing references and returns them separately from the signed findings. The console import and investigation flow does not ask Ollama to analyze the receipt. [Optional ranking](internal/runtimefindings/triage.go) · [Console verification](internal/receipt/console.go)
 
@@ -517,7 +537,7 @@ sequenceDiagram
   participant A as Application adapter
   participant S as Local Unix socket
   participant K as Kernel observation
-  participant R as Recorder and Layer 8 engine
+  participant R as Recorder and runtime findings engine
   participant E as Signed timeline
   A->>S: Report external input with an opaque request ID
   S->>R: Validate and append application evidence
@@ -611,7 +631,7 @@ Console requests use reader or operator bearer tokens. Readers view or download 
 | `GET /api/session` | Reader or operator | Verify the token and report whether edits and imports are allowed |
 | `GET /api/receipts` | Reader or operator | List summaries. Supports search and cursor pagination |
 | `POST /api/receipts` | Operator | Verify and import the original signed receipt |
-| `GET /api/receipts/{id}` | Reader or operator | Re-verify and derive the summary, timeline, and Layer 8 report |
+| `GET /api/receipts/{id}` | Reader or operator | Re-verify and derive the summary, timeline, and runtime findings report |
 | `GET /api/receipts/{id}/download` | Reader or operator | Download the verified original file |
 | `GET /api/policies` | Reader or operator | List latest saved policy revisions |
 | `GET /api/policies/{name}` | Reader or operator | Open the latest revision or use `revision` to select an earlier one |
@@ -632,7 +652,7 @@ The local socket authenticates Linux peers. The policy API stores the requested 
 | 1. An operator saves a profile allowing the test service on TCP `18080` | PostgreSQL stores a revision with its exported file hash |
 | 2. The assigned collector fetches the revision | It validates and applies the profile and reports an active revision matching the latest revision |
 | 3. The workload enrolls and calls `127.0.0.1:18080` | Applicable kernel checks allow the approved test connection |
-| 4. The workload reports an external-input event, then attempts TCP `18081` | The kernel denies the connection under the service allowlist. The recorder can link a Layer 8 finding to that denial and the earlier app report |
+| 4. The workload reports an external-input event, then attempts TCP `18081` | The kernel denies the connection under the service allowlist. The recorder can link a runtime finding to that denial and the earlier app report |
 | 5. The workload exits | The collector drains events, records coverage, signs the receipt, and publishes it to its private receipt directory |
 | 6. An operator imports the receipt into the console | The Go API validates the chain and signer, then stores the summary and original bytes in one transaction |
 | 7. A reviewer opens the finding | The UI shows the applicable denial rule, policy information, trigger and support where present, and loss information |
@@ -652,7 +672,7 @@ The network policy fingerprint in the report covers the enforcement mode, resolv
 | Software supply chain | The version-tag workflow publishes signed Linux release artifacts and build provenance. The supplied Kyverno rule verifies the project image from the expected source when installed |
 | Console service | The Compose deployment separates React, Go API, and PostgreSQL. A shared deployment needs HTTPS at its ingress, protected tokens, backups, and retention suited to its evidence |
 | Policy lifecycle | A connected collector fetches revisions and reports applied status. Roll back by saving the earlier settings as a new revision. Local-file deployment uses export, installation, and restart |
-| Optional features | TLS audit depends on OpenSSL probe visibility. Accelerator observations depend on real devices and supported library symbols. Several Layer 8 scenarios need application instrumentation |
+| Optional features | TLS audit depends on OpenSSL probe visibility. Accelerator observations depend on real devices and supported library symbols. Several runtime findings scenarios need application instrumentation |
 
 [Systemd service](deploy/agent-guardrail.service) · [Loader and worker](internal/daemon/supervisor_linux.go) · [Restricted worker handles](internal/kernel/worker_linux.go) · [Compose deployment](compose.console.yaml) · [Enterprise hardening](DESIGN.md#4-self-protection--enterprise-hardening)
 
@@ -686,7 +706,7 @@ For performance evidence, measure the same operation with and without Guardrail 
 
 ## Kernel and library call reference
 
-Read this section alongside [the eight layers](#the-eight-layers). The tables distinguish the return from a Linux or library call, the return from the eBPF program attached to it, and the return from a Go function that processes the evidence. These are three different results. The code links identify the Guardrail functions implementing each step.
+Read this section alongside [the security features](#security-features). The tables distinguish the return from a Linux or library call, the return from the eBPF program attached to it, and the return from a Go function that processes the evidence. These are three different results. The code links identify the Guardrail functions implementing each step.
 
 ### How to read a return value
 
@@ -743,7 +763,9 @@ sequenceDiagram
   end
 ```
 
-### Layer 1 calls. Workload identity and process lifetime
+<a name="layer-1-calls-workload-identity-and-process-lifetime"></a>
+
+### Workload enrollment calls
 
 | Call or hook | Arguments and return | How Guardrail handles it |
 | --- | --- | --- |
@@ -758,19 +780,23 @@ sequenceDiagram
 
 [Socket credentials](internal/registration/peer_linux.go) · [Managed cgroups](internal/registration/cgroup_linux.go) · [Process hooks](bpf/guardrail.bpf.c#L184) · [Collector response](internal/registration/server_linux.go#L560)
 
-### Layer 2 calls. File open, descriptor use, and I/O results
+<a name="layer-2-calls-file-open-descriptor-use-and-io-results"></a>
+
+### File protection calls
 
 | Call or hook | What the BPF program receives or reads | Return and evidence |
 | --- | --- | --- |
 | Application `open` or `openat` → `lsm/file_open(file, ret)` | A resolved `struct file`. Read the dentry and basename, then inspect flags and file identity for capture | Return `-EPERM` for a covered denial. The C application receives a descriptor if its open succeeds, or `-1` and an error otherwise. Go maps the hook record to `FILE_OPEN` and `ALLOWED` or `BLOCKED_BY_KERNEL` |
 | `lsm/file_permission(file, mask, ret)` | The existing file and requested read or write permissions | Recheck applicable rules. A denial becomes `FILE_ACCESS` with the rule identifier. An inherited descriptor can reach this hook without a new open |
-| `lsm/mmap_file(file, reqprot, prot, flags, ret)` | File or null for an anonymous request, requested and effective protections, and map flags | Deny covered access to protected files. The same hook also feeds sensitivity rules and the Layer 8 anonymous-mapping observer |
+| `lsm/mmap_file(file, reqprot, prot, flags, ret)` | File or null for an anonymous request, requested and effective protections, and map flags | Deny covered access to protected files. The same hook also feeds sensitivity rules and the Runtime findings anonymous-mapping observer |
 | `fexit/vfs_read(file, buf, count, pos, result)` and `fexit/vfs_write(..., result)` | Observe the kernel function result after return. Extract the file identity and use `result` as transferred bytes when positive | A positive result becomes `FILE_READ` or `FILE_WRITE` with a byte count. Zero and negative results are skipped. The callback returns zero without changing the original I/O result and does not copy the file-data buffer |
 | Linux `open(O_PATH)`, `fstat`, and optional `getxattr` in the loader | Go obtains a descriptor to pin a configured file, its metadata, and optional label bytes | The loader compiles a device-and-inode rule or aborts startup on invalid configuration. The runtime file hooks compare that identity in kernel maps |
 
 A hook’s `ALLOWED` event means this hook found no denial. A positive VFS result is separate evidence that the covered I/O function returned a byte count. [File hooks and VFS observers](bpf/guardrail.bpf.c#L288) · [Descriptor and mapping checks](bpf/sensitivity.bpf.h#L329) · [File policy loader](internal/sensitivity/policy_linux.go) · [File event decoding](internal/audit/event.go#L91)
 
-### Layer 3 calls. Socket destination and DNS
+<a name="layer-3-calls-socket-destination-and-dns"></a>
+
+### Network egress calls
 
 | Call or hook | Input and return | Handling |
 | --- | --- | --- |
@@ -781,7 +807,9 @@ A hook’s `ALLOWED` event means this hook found no denial. A positive VFS resul
 
 Guardrail stores network decisions and destination metadata. The send hook does not copy socket payload bytes. [Address resolution](internal/policy/resolve.go) · [Connect hook](bpf/guardrail.bpf.c#L335) · [Send hook](bpf/sensitivity.bpf.h#L390) · [Network decoding](internal/audit/event.go#L114)
 
-### Layer 4 calls. OpenSSL entry sampling and Go matching
+<a name="layer-4-calls-openssl-entry-sampling-and-go-matching"></a>
+
+### TLS audit calls
 
 These are public **OpenSSL C library functions** called in user space. Guardrail puts an eBPF **uprobe** at the function entry. The program can read the arguments because Linux captured them at that point. OpenSSL still executes its own write and returns to the application.
 
@@ -811,9 +839,11 @@ sequenceDiagram
   end
 ```
 
-### Layer 5 calls. From the ring to the signed file
+<a name="layer-5-calls-from-the-ring-to-the-signed-file"></a>
 
-Layer 5 reuses the shared kernel capture mechanism. Its signing and persistence calls run in Go user space.
+### Signed receipts calls
+
+Signed receipts use the shared kernel capture mechanism. The Go daemon signs and stores them in user space.
 
 | API | Input and return | How Guardrail handles it |
 | --- | --- | --- |
@@ -826,7 +856,9 @@ Layer 5 reuses the shared kernel capture mechanism. Its signing and persistence 
 
 The signed artifact can be imported later through `POST /api/receipts`. The API verifies it and uses PostgreSQL `Begin`, `Exec`, and `Commit` to save the index and original bytes together. The HTTP response is an import result, separate from the original kernel verdict. See [the import and database flow](#from-signed-file-to-postgresql-and-the-browser). [Kernel counters](internal/kernel/policy_linux.go#L173) · [Drain boundary](internal/daemon/run_linux.go#L417) · [Recorder](internal/receipt/recorder.go) · [Signer and publication](internal/receipt/signer.go) · [Verifier](internal/receipt/replay.go) · [Database transaction](controlplane/store.go#L73)
 
-### Layer 6 calls. Applying labels and authorizing a receiver
+<a name="layer-6-calls-applying-labels-and-authorizing-a-receiver"></a>
+
+### Sensitive data egress calls
 
 | Call or helper | Input and return | Handling |
 | --- | --- | --- |
@@ -837,9 +869,11 @@ The signed artifact can be imported later through `POST /api/receipts`. The API 
 
 For example, `file_permission` can label an enrollment reading customer data. A later `socket_sendmsg` checks that enrollment’s latest labels even if the socket was opened earlier. The record carries the labels and destination, without tracing which data bytes were sent. [Sensitivity implementation](bpf/sensitivity.bpf.h) · [Label decoding and receipt actions](internal/audit/event.go#L127)
 
-### Layer 7 calls. Device access, allocation, and zero-fill evidence
+<a name="layer-7-calls-device-access-allocation-and-zero-fill-evidence"></a>
 
-The kernel device gate and the GPU library observer are independent parts of this layer. Kernel checks can deny covered access to a managed device. Library probes observe the results of selected vendor calls.
+### Accelerator access calls
+
+The kernel device gate and the GPU library observer are independent parts of accelerator access. Kernel checks can deny covered access to a managed device. Library probes observe the results of selected vendor calls.
 
 | Kernel hook | What it sees | Return and recorded result |
 | --- | --- | --- |
@@ -860,26 +894,28 @@ The kernel device gate and the GPU library observer are independent parts of thi
 
 The entry probe saves pending information in a map keyed by the full thread identity. The return probe pairs the call, checks the enrollment and result, and emits a GPU event using a few shared record fields for runtime, operation, profile, handle, and byte count. Go interprets those meanings only for GPU events. The tracker retains the handle for matching and emits observations such as `GPU_FREE_WITHOUT_OBSERVED_ZERO_FILL` or `GPU_ZERO_FILL_COVERAGE_UNAVAILABLE`. A successful fill call is evidence of a covered API operation. The observation does not establish physical erasure or isolation between future tenants. [Accelerator hooks and return probes](bpf/gpu.bpf.h) · [Symbol attachment](internal/kernel/gpu_linux.go) · [Go event normalization](internal/audit/gpu.go) · [Tracker](internal/gpu/tracker.go)
 
-### Layer 8 calls. Requests, rule results, and evidence links
+<a name="layer-8-calls-requests-rule-results-and-evidence-links"></a>
+
+### Runtime findings calls
 
 | Call or interface | Input and return | How the result reaches the reviewer |
 | --- | --- | --- |
-| `lsm/mmap_file(file, reqprot, prot, flags, ret)` for an anonymous mapping | A null file pointer and protection bits that include both write and execute are the observation trigger when Layer 8 is enabled. The callback preserves an existing denial. Otherwise it returns zero on this observation path | Go records `RWX_MAPPING_REQUEST` as `REQUESTED`. The detector can produce a memory-safety indicator. The hook did not observe an address returned by the user’s `mmap` call |
+| `lsm/mmap_file(file, reqprot, prot, flags, ret)` for an anonymous mapping | A null file pointer and protection bits that include both write and execute are the observation trigger when Runtime findings are enabled. The callback preserves an existing denial. Otherwise it returns zero on this observation path | Go records `RWX_MAPPING_REQUEST` as `REQUESTED`. The detector can produce a memory-safety indicator. The hook did not observe an address returned by the user’s `mmap` call |
 | `lsm/task_fix_setuid(next, previous, flags, ret)` | Read the old and proposed effective UID from kernel credential objects. Observe a change from nonzero to zero when prior checks permit the probe to run | The hook returns the prior `ret`. Go records a `PRIVILEGE_CHANGE_REQUEST`, so reviewers see the proposed transition without inferring that a privilege change occurred |
-| Earlier layer hooks and Go decoders | Supply decoded connection, process, file, sensitivity, TLS-derived, and accelerator observations | Reuse the original action and its decision. A detector rule such as `SSRF_INDICATOR` stays separate from the kernel rule that denied the operation |
+| Kernel hooks and Go decoders | Supply decoded connection, process, file, sensitivity, TLS-derived, and accelerator observations | Reuse the original action and its decision. A detector rule such as `SSRF_INDICATOR` stays separate from the kernel rule that denied the operation |
 | SDK `record_security_signal(...)` → Unix socket JSON evidence | The collector validates a permitted signal category and any required opaque request ID or dependency tuple. The response is `recorded` or `error` | The timeline marks the report as application-supplied. A SQL adapter can report a query error with an opaque ID and the engine checks whether an earlier input report carries the same ID |
 | `LoadAdvisories` → `ParseAdvisories` → Go map lookup | Load a local OSV JSON array and index explicit affected versions. Lookup uses exact ecosystem, package and version | The engine can produce `RUNTIME_DEPENDENCY_ADVISORY_MATCH` when an adapter reports a matching dependency. A Maven JAR filename alone supplies no transitive dependency evidence |
 | Go `Engine.Observe` | A normalized observation and an observation time. Returns zero or more findings plus a count of omitted findings | Assign evidence IDs, retain a recent supporting event where available, and append findings to the signed timeline. The report resolves those IDs to final sequence numbers |
 | Optional offline Ollama `POST /api/chat` | Sends selected categorical fields for already verified findings. Returns accepted rankings or an error | Triage recommendations are shown separately from signed evidence. They do not install policy or send a response to the workload |
 
-SQL/NoSQL, application authorization, and reported dependency loads use structured application evidence. This implementation does not automatically hook a JDBC driver, decode database wire traffic, or inspect JVM class loading. Kernel observations can support a finding, and the application supplies the context it alone can evaluate. [Layer 8 BPF observers](bpf/layer8.bpf.h) · [Application signals](internal/runtimefindings/signal.go) · [Advisory matching](internal/runtimefindings/advisory.go) · [Go detector](internal/runtimefindings/engine.go) · [Report generation](internal/receipt/layer8.go) · [Offline ranking](internal/runtimefindings/triage.go)
+SQL/NoSQL, application authorization, and reported dependency loads use structured application evidence. This implementation does not automatically hook a JDBC driver, decode database wire traffic, or inspect JVM class loading. Kernel observations can support a finding, and the application supplies the context it alone can evaluate. [Runtime findings BPF observers](bpf/layer8.bpf.h) · [Application signals](internal/runtimefindings/signal.go) · [Advisory matching](internal/runtimefindings/advisory.go) · [Go detector](internal/runtimefindings/engine.go) · [Report generation](internal/receipt/layer8.go) · [Offline ranking](internal/runtimefindings/triage.go)
 
 ### Worked example. Follow one denied connection through all result types
 
 1. A workload calls `connect` to `127.0.0.1:18081`. Linux puts the requested address and port in the context of `lsm/socket_connect`.
 2. The eBPF program finds the enrolled cgroup or PID. It looks up the policy’s permitted services and sees that the example only allows TCP `18080`. It tries to submit a ring record with the address, port, policy ID, process ID, and service-denial rule.
 3. The hook returns `-EPERM` to Linux. At the application boundary, a conventional C caller gets a failed `connect` with `errno=EPERM`. That happens without waiting for Go or PostgreSQL.
-4. Go later reads the binary record through `ReadInto`. It decodes `EGRESS_CONNECT`, `BLOCKED_BY_KERNEL`, and `egress_service_allowlist`. If a recent external-input event was reported, Layer 8 may add a finding with a link to the denial and a link to that supporting context.
+4. Go later reads the binary record through `ReadInto`. It decodes `EGRESS_CONNECT`, `BLOCKED_BY_KERNEL`, and `egress_service_allowlist`. If a recent external-input event was reported, the runtime findings detector may add a finding with a link to the denial and a link to that supporting context.
 5. At the end of the capture window, the Go daemon drains available events and seals the JSON. Later, an operator imports it. The console API verifies the chain and signer before storing the summary and original file in PostgreSQL. The reviewer can download the signed original independently of the redacted view.
 
 A returned `EPERM` establishes the application saw a denial from the OS. A matching signed event supplies the observed reason and policy context. If the event was dropped, the application can still receive `EPERM`, but the reviewer may have only the loss counter or separate application evidence. [Lab walkthrough](README.md#run-the-signed-network-incident-demo-on-linux) · [Kernel event construction](bpf/guardrail.bpf.c#L335) · [Go event mapping](internal/audit/event.go#L114)
