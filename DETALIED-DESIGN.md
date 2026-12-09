@@ -91,7 +91,7 @@ Linux enforcement uses local kernel state. A connected collector talks to the AP
 | --- | --- | --- |
 | **UI** | The browser console where operators edit policies, check collector status, and review imported receipts | The UI sends requests to the Go control-plane API. Saving a revision makes it available to collectors assigned to that profile |
 | **Registration** | The step that establishes an identity or permission. The console registers a collector, while the Linux collector authorizes explicit workload enrollment | **Register collector** creates a credential for one collector and assigns it to a profile. The profile's `registration.json` supplies UID principals and egress permissions. An explicitly enrolled workload is authenticated through the collector's local Unix socket |
-| **Collector** | The long-running `agent-guardrail` process on each Linux host. It loads eBPF, applies policy, and records live observations | It fetches the assigned profile from the control plane or reads root-owned local files. It applies the rules to the host kernel, reports its active revision when connected, and writes signed receipts locally |
+| **Collector** | The long-running `agent-guardrail` process on a Linux host. It loads eBPF, applies policy, and records live observations | It fetches the assigned profile or reads root-owned local files, applies rules to the host kernel, and writes signed receipts locally. A connected collector reports its hostname and active revision. The control plane assigns a stable per-hostname number to each registration, displayed as `hostname-1`, `hostname-2`, and so on. The operator can set a separate display name. The collector ID identifies the credential and policy assignment |
 | **Launcher** | The optional `agent-guardrail -enroll-exec` command run as the workload's Linux account | It connects to the local collector socket, waits for the collector to enroll its PID, then replaces itself with the workload in the same PID. This covers the workload and its children |
 
 ```mermaid
@@ -360,7 +360,7 @@ The console uses the names below. Runtime configuration and evidence metadata us
 }
 ```
 
-This is entered under **Policies → File & data protection → Sensitivity policy JSON**. The file must exist on the collector host when the policy loads. Already mapped bytes and data already copied into process memory remain outside the covered file operations. [File hooks](bpf/guardrail.bpf.c) · [File permission hooks](bpf/sensitivity.bpf.h) · [Identity loader](internal/sensitivity/policy_linux.go)
+Enter this under **Policies → File protection → File protection JSON**. Use **Sensitive data egress** to set path labels and network rules. Each tab has its own switch and clear action. If the same path has a denial and labels, the editor combines them in `sensitivity.json` when saving. The file must exist on the collector host when the policy loads. Already mapped bytes and data already copied into process memory remain outside the covered file operations. [File hooks](bpf/guardrail.bpf.c) · [File permission hooks](bpf/sensitivity.bpf.h) · [Identity loader](internal/sensitivity/policy_linux.go)
 
 <a name="layer-3-network-egress"></a>
 

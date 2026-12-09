@@ -624,7 +624,7 @@ npm run build
 npm run preview
 ```
 
-Open `http://127.0.0.1:5173` or use the UI port you set in `.env`. Sign in with the contents of `operator-token.txt`. In **Policies**, create a profile, add a registration principal with the workload's host UID, and open **File protection & sensitive data egress**. The **ⓘ** buttons show examples for each feature. To add an explicit rule for a file on the Linux collector, enter the following in **Sensitivity policy JSON** and save the revision.
+Open `http://127.0.0.1:5173` or use the UI port you set in `.env`. Sign in with the contents of `operator-token.txt`. In **Policies**, create a profile, add a registration principal with the workload's host UID, and open **File protection**. The **ⓘ** buttons show examples for each feature. To add an explicit rule for a file on the Linux collector, enter the following in **File protection JSON** and save the revision.
 
 ```json
 {
@@ -649,12 +649,15 @@ Open **Policies** as an operator and create a named profile. Readers can review 
 | Workload enrollment | Selected host UIDs, cgroup roots, and Kubernetes profile UID | `runtime.json` |
 | AI agents | Automatic process discovery and discovered roots | `runtime.json` |
 | Network egress | Principal destinations and TCP/UDP services | `registration.json` |
-| File protection & sensitive data egress | Protected paths, labels, extended-attribute sources, trusted receivers, and sensitive source ranges | `sensitivity.json` |
+| File protection | Paths denied to monitored workloads | `sensitivity.json` |
+| Sensitive data egress | Classified paths, extended-attribute sources, trusted receivers, and sensitive source ranges | `sensitivity.json` |
 | TLS audit & signed receipts | OpenSSL library path, custom audit patterns, receipt publishing, and output directory | `runtime.json` |
 | Accelerator access | Managed devices, UID profiles, approved devices, runtime libraries, thresholds, and audit controls | `gpu.json` |
 | Runtime findings | Optional OSV advisory JSON or path | `runtime.json`, optional `osv.json` |
 
 See the [feature ID mapping](DESIGN.md#what-the-features-address) for the numeric values used in `disabled_layers` and evidence metadata.
+
+File protection and Sensitive data egress have separate switches and clear actions. A path can have a denial and sensitivity labels. Clearing either tab removes its part of the rule and preserves the other. **Clear custom file rules** preserves the built-in private-key protection. Turn off **Enable file protection** to pause it too. Saving combines both tabs into the same `sensitivity.json` export.
 
 The API saves immutable revisions and validates the policy schema. Edit a JSON entry to replace it. Use **Add policy** and fill in the new entry to extend a list. **Delete** removes one entry. **Clear section policies** removes editable settings for the selected section, and **Reset receipt directory** restores the default output path. Save the revision to publish the draft. Connected collectors fetch it automatically. Review paths, devices, library locations, and cgroups against each target host.
 
@@ -678,6 +681,8 @@ Workload enrollment determines which processes the other security features cover
 #### Connect a Linux collector to the console
 
 Register each Linux collector once under **Policies → Linux collectors**. Select one saved profile and enter the control-plane URL from the collector host's point of view. Use a reachable HTTPS endpoint for another host. The localhost URL shown by the local UI refers to the machine running the collector. An HTTP loopback endpoint works for same-host development or a local SSH tunnel. Separate collectors can share a profile, or use separate profiles for host-specific UIDs and rules.
+
+After check-in, collectors get a name based on the Linux hostname and a stable number, such as `payments-vm-1` and `payments-vm-2`. The number is assigned per hostname for each registration and is retained across restarts with the same credential. The list also shows the reported hostname, assigned profile, and short collector ID. Optionally enter a custom **Collector name** during registration or use **Rename** later. Clear the custom name to restore the automatically assigned name.
 
 Copy the credential JSON when shown and save it on the Linux host at `/etc/agent-guardrail/collector.json` with owner root and mode `0600`. Start the collector in root mode.
 
