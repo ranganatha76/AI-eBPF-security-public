@@ -75,11 +75,11 @@ sudo ./agent-guardrail \
 
 Leave the collector running. Start the workload normally as that account. Processes already running under the UID pick up the policy on their next covered operation. The kernel hooks look up the host UID directly and track forks. This path needs no workload socket request or launcher. The empty principal list blocks covered non-loopback egress while network egress enforcement is enabled. Add a principal for UID `501` with the actual destinations the workloads need before selecting a UID that requires network access.
 
-For live UI updates, open the assigned profile’s **Workload enrollment** tab and select the Linux collector. In **Enroll by UID**, enter `{"monitor_uids": [501]}` and click **Save UID list**. The collector applies the list at check-in. Configure destinations in the profile’s **Network egress** tab and save that separately as a profile revision. **Clear UID list** empties the draft. Save it to remove UID monitoring on the selected collector.
+For live UI updates, open **Workloads → Manual enrollment** and select the Linux collector. In **Enroll by UID**, enter `{"monitor_uids": [501]}` and click **Save UID list**. The collector applies the list at check-in. Configure destinations in the profile’s **Network egress** tab and save that separately as a profile revision. **Clear UID list** empties the draft. Save it to remove UID monitoring on the selected collector.
 
 ### Enroll a running process by PID
 
-In a saved policy profile, open **Workload enrollment → Enroll by PID**. Select the Linux collector that runs the processes. If only one collector is assigned to the profile, Guardrail selects it automatically. Enter one host PID or a JSON batch such as `{"pids":[1234,5678]}`, then choose **Monitor processes**. Requests can contain up to 16 distinct non-root process IDs.
+Open **Workloads → Manual enrollment → Enroll by PID**. Select the Linux collector that runs the processes. If only one collector is registered, Guardrail selects it automatically. Enter one host PID or a JSON batch such as `{"pids":[1234,5678]}`, then choose **Monitor processes**. Requests can contain up to 16 distinct non-root process IDs.
 
 **Active and pending** shows root PIDs being enrolled or monitored. Expand **Recent history** to review finished or failed enrollments. Failures from the latest request also appear beside the form.
 
@@ -89,7 +89,7 @@ The collector applies the assigned profile to the selected root and its existing
 
 ### Automatically discover AI agent process trees
 
-Open the assigned profile, select **AI agents** next to **Workload enrollment**, and turn on **Automatically discover AI agents**. Save the revision. The Linux collector scans for supported executable names and vendor launchers. Existing agents and their descendants become eligible for policy as the collector discovers them. The Linux fork hook tracks subsequent children and grandchildren. The UI shows each discovered root's PID and name under the reporting collector. Very short-lived processes may exit before the first scan.
+Open the assigned profile, select **AI discovery** in **Policies**, and turn on **Automatically discover AI agents**. Save the revision. The Linux collector scans for supported executable names and vendor launchers. Existing agents and their descendants become eligible for policy as the collector discovers them. The Linux fork hook tracks subsequent children and grandchildren. Open **Workloads → Discovered agents** for each reported root’s name, PID, collector, and applied policy revision. Very short-lived processes may exit before the first scan.
 
 | Agent | Name shown in inventory |
 | --- | --- |
@@ -648,8 +648,8 @@ Open **Policies** as an operator and create a named profile. Readers can review 
 
 | Policy section | UI settings | Export |
 | --- | --- | --- |
-| Workload enrollment | Profile cgroup roots and Kubernetes profile UID, plus UID and PID enrollment for the selected collector | `runtime.json` for profile settings |
-| AI agents | Automatic process discovery and discovered roots | `runtime.json` |
+| Workload enrollment | Profile cgroup roots and Kubernetes profile UID | `runtime.json` |
+| AI discovery | Automatic process discovery switch | `runtime.json` |
 | Network egress | Principal destinations and TCP/UDP services | `registration.json` |
 | File protection | Paths denied to monitored workloads | `sensitivity.json` |
 | Sensitive data egress | Classified paths, extended-attribute sources, trusted receivers, and sensitive source ranges | `sensitivity.json` |
@@ -676,13 +676,13 @@ Each line shows a daemon argument and its value. Include the sensitivity and acc
 
 Built-in rules such as default private-key protection and runtime findings detector logic are part of the collector. The signed-receipt database uses its own trust directory and retention settings.
 
-Use the feature switches to pause policy during an incident. For example, turn off **Enable file protection** to pause file monitoring, custom path denials, and default private-key protection. Clearing custom paths preserves default private-key protection while file protection is enabled. Reload the policy or restart the collector after rotating keys at protected paths so the new inodes are picked up. The switches preserve saved rules and store the paused layer numbers in `disabled_layers` in `runtime.json`. Save after changing a switch, confirm the active revision under **Linux collectors**, and save another revision after turning the feature back on. [Feature switch behavior](DESIGN.md#live-rollout-and-feature-switches)
+Use the feature switches to pause policy during an incident. For example, turn off **Enable file protection** to pause file monitoring, custom path denials, and default private-key protection. Clearing custom paths preserves default private-key protection while file protection is enabled. Reload the policy or restart the collector after rotating keys at protected paths so the new inodes are picked up. The switches preserve saved rules and store the paused layer numbers in `disabled_layers` in `runtime.json`. Save after changing a switch, confirm the active revision under **Collectors**, and save another revision after turning the feature back on. [Feature switch behavior](DESIGN.md#live-rollout-and-feature-switches)
 
 Workload enrollment determines which processes the other security features cover. Turning it off pauses monitoring and enforcement for enrolled workloads and prevents new enrollment. Turning it back on resumes coverage for workloads that are still enrolled. Pausing signed receipt capture skips activity during the pause and suppresses receipts for sessions that end during it. TLS audit and runtime findings continue if those features remain enabled.
 
 #### Connect a Linux collector to the console
 
-Register each Linux collector once under **Policies → Linux collectors**. Select one saved profile and enter the control-plane URL from the collector host's point of view. Use a reachable HTTPS endpoint for another host. The localhost URL shown by the local UI refers to the machine running the collector. An HTTP loopback endpoint works for same-host development or a local SSH tunnel. Separate collectors can share a profile, or use separate profiles for host-specific UIDs and rules.
+Register each Linux collector once under **Collectors**. Select one saved profile and enter the control-plane URL from the collector host's point of view. Use a reachable HTTPS endpoint for another host. The localhost URL shown by the local UI refers to the machine running the collector. An HTTP loopback endpoint works for same-host development or a local SSH tunnel. Collectors can share a profile. Each collector has its own UID list under **Workloads → Manual enrollment**. Use separate profiles when hosts need different rules.
 
 After check-in, collectors get a name based on the Linux hostname and a stable number, such as `payments-vm-1` and `payments-vm-2`. The number is assigned per hostname for each registration and is retained across restarts with the same credential. The list also shows the reported hostname, assigned profile, and short collector ID. Optionally enter a custom **Collector name** during registration or use **Rename** later. Clear the custom name to restore the automatically assigned name.
 
@@ -692,7 +692,7 @@ Copy the credential JSON when shown and save it on the Linux host at `/etc/agent
 sudo /usr/local/sbin/agent-guardrail -collector-config /etc/agent-guardrail/collector.json
 ```
 
-The collector fetches its profile at startup and checks for changes about every 30 seconds. The **Linux collectors** panel shows one row per credential. **Active r0 / Latest r1 · Offline** on a new row means the collector has yet to report an applied revision. **Active r2 / Latest r2 · Online** means revision 2 is in effect. A pending update or collector error appears on that row. For the next change, edit the assigned profile and select **Save revision**. The collector keeps enforcing its last applied policy if a later revision fails validation or the control plane becomes unavailable.
+The collector fetches its profile at startup and checks for changes about every 30 seconds. The **Collectors** page shows one row per credential. **Active r0 / Latest r1 · Offline** on a new row means the collector has yet to report an applied revision. **Active r2 / Latest r2 · Online** means revision 2 is in effect. A pending update or collector error appears on that row. For the next change, edit the assigned profile and select **Save revision**. The collector keeps enforcing its last applied policy if a later revision fails validation or the control plane becomes unavailable.
 
 Workload enrollment, network egress, file protection, TLS audit, signed receipts, sensitive data egress, accelerator access, and runtime findings can change while the collector is running. The signing public key stays at `/var/lib/agent-guardrail/receipts/signing.pub` when the receipt directory changes. Policy check-ins carry revisions and status. Import sealed receipts separately to see incidents from each collector. [Rollout design and scope](DESIGN.md#live-rollout-and-feature-switches)
 
