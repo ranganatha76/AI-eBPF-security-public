@@ -77,6 +77,24 @@ Leave the collector running. Start the workload normally as that account. Proces
 
 For the same behavior with live UI updates, set `{"monitor_uids": [501]}` in **L1 · Enrollment**, configure destinations in **L3 · Egress**, and save the profile assigned to the running collector.
 
+### Automatically discover AI agent process trees
+
+Open the assigned profile, select **AI agents** next to **Enrollment**, and turn on **Automatically discover AI agents**. Save the revision. The Linux collector scans for supported executable names and vendor launchers. Existing agents and their descendants become eligible for policy as the collector discovers them. The Linux fork hook tracks subsequent children and grandchildren. The UI shows each discovered root's PID and name under the reporting collector. Very short-lived processes may exit before the first scan.
+
+| Agent | Name shown in inventory |
+| --- | --- |
+| OpenAI Codex, Anthropic Claude Code | `codex`, `claude` |
+| Google Gemini CLI and Antigravity CLI | `gemini`, `agy` |
+| GitHub Copilot CLI, Amazon Kiro CLI | `copilot`, `kiro-cli` |
+| Cursor Agent, Grok Build, Factory Droid, JetBrains Junie | `cursor-agent`, `grok`, `droid`, `junie` |
+| Augment Auggie, IBM Bob Shell, Mistral Vibe, Warp Agent CLI | `auggie`, `bob`, `vibe`, `warp` |
+| Kimi Code, Qwen Code, CodeBuddy Code, iFlow CLI | `kimi`, `qwen`, `codebuddy`, `iflow` |
+| Aider, Amp, Cline, Continue, Crush, Goose, Hermes Agent, Kilo, OpenClaw, OpenCode, OpenHands, Pi, SWE-agent | `aider`, `amp`, `cline`, `continue`, `crush`, `goose`, `hermes`, `kilo`, `openclaw`, `opencode`, `openhands`, `pi`, `sweagent` |
+
+Detection covers the Linux launch variants listed in the [signature catalog](internal/registration/agent_signatures_linux.go). Shared executable names such as `copilot` and `goose` require a known package path or a recognizable agent subcommand. Browser-only sessions and cloud workers have no distinct local process for the Linux collector to identify. For a custom or unsupported local launcher, use manual UID enrollment or explicit workload enrollment.
+
+Discovery is off by default and works alongside manual UID enrollment. Discovered trees receive the same file, egress, and other policies as enrolled workloads. Egress grants use the discovered root's host UID. With Layer 3 on and no matching principal, covered non-loopback egress is blocked. A standalone root collector can enable the same discovery with `"agent_discovery": true` in `runtime.json`. The UI inventory is reported by connected collectors on check-in.
+
 ### Start the collector manually on a Linux host
 
 Use the foreground collector for a standalone test. With the binary built and the registration file installed, open a terminal as the workload account and run the following command. The collector needs elevated privilege to attach eBPF. The shell evaluates `id -g` before `sudo` so the registration socket is accessible to your workload group.
