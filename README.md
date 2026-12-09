@@ -694,7 +694,15 @@ sudo /usr/local/sbin/agent-guardrail -collector-config /etc/agent-guardrail/coll
 
 The collector fetches its profile at startup and checks for changes about every 30 seconds. The **Collectors** page shows one row per credential. **Active r0 / Latest r1 · Offline** on a new row means the collector has yet to report an applied revision. **Active r2 / Latest r2 · Online** means revision 2 is in effect. A pending update or collector error appears on that row. For the next change, edit the assigned profile and select **Save revision**. The collector keeps enforcing its last applied policy if a later revision fails validation or the control plane becomes unavailable.
 
-Workload enrollment, network egress, file protection, TLS audit, signed receipts, sensitive data egress, accelerator access, and runtime findings can change while the collector is running. The signing public key stays at `/var/lib/agent-guardrail/receipts/signing.pub` when the receipt directory changes. Policy check-ins carry revisions and status. Import sealed receipts separately to see incidents from each collector. [Rollout design and scope](DESIGN.md#live-rollout-and-feature-switches)
+Workload enrollment, network egress, file protection, TLS audit, signed receipts, sensitive data egress, accelerator access, and runtime findings can change while the collector is running. Policy check-ins carry revisions and status. [Rollout design and scope](DESIGN.md#live-rollout-and-feature-switches)
+
+#### Deliver signed receipts automatically
+
+1. Add the collector’s `/var/lib/agent-guardrail/receipts/signing.pub` to the console API’s trusted public-key directory and restart the API to load it. This public key stays in the same directory when the output directory changes.
+2. In **Collectors**, choose **Receipt key** on that collector. Paste the hex public key and save it. A trusted public key can be bound to one collector at a time.
+3. Set `"upload_receipts": true` alongside `endpoint`, `id`, and `token` in the collector’s root-owned credential JSON. Restart the collector to enable delivery for subsequently sealed receipts.
+
+The collector preserves each signed file locally and sends an exact copy from its private outbox. Temporary delivery failures leave copies queued across restarts. **Incident Explorer** shows the reporting collector’s name and ID and can search by either. Manual import remains available for pre-existing receipts. To pause incoming uploads, clear the **Receipt key** binding. To stop making new outbox copies, disable `upload_receipts` and restart the collector. Keep enough free disk space for receipts that accumulate during an outage.
 
 #### Apply exported policy files with systemd
 
