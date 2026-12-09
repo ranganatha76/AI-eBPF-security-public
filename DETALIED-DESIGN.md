@@ -2,7 +2,7 @@
 
 Guardrail controls what an enrolled Linux workload can do at selected operating-system checkpoints. It can deny covered file and network operations even when those operations come from a child process. It also collects evidence, signs the evidence when the run ends, and lets an operator import and investigate the signed record in a web console.
 
-This guide follows a customer-support agent through the system. The agent runs under a dedicated Linux account. It may call an approved HTTPS service, but it may not read `/srv/app/.env` or send labeled customer data to an unapproved receiver. A reviewer later opens the signed record and checks the policy and the kernel’s decision. The paths, IDs, and addresses below are examples.
+This guide follows a customer-support agent through the system. The agent runs under a dedicated Linux account. It may call an approved HTTPS service. An explicit file rule protects `/srv/app/.env`, and the egress policy restricts where the agent can send labeled customer data. A reviewer later opens the signed record and checks the policy and the kernel’s decision. The paths, IDs, and addresses below are examples.
 
 ## Reading map
 
@@ -336,13 +336,13 @@ sequenceDiagram
 
 ### Layer 2. Filesystem data loss prevention
 
-**What it does.** Deny covered access to filenames ending in the case-sensitive suffix `.env` and to explicitly protected files or directories.
+**What it does.** Deny covered access to standard OpenSSH host private keys, the Debian/Ubuntu snakeoil TLS private key, the collector’s signing key, and explicitly protected files or directories. Protect individual `.env` files by adding an explicit deny rule.
 
-**APIs and extracted fields.** `lsm/file_open` reads the resolved file’s dentry, the basename pointer, and its length. A bounded kernel read compares the final four bytes against `.env`. For an explicit rule, the code looks up the file’s inode and filesystem device and can inspect up to 32 ancestor directories. `bpf_d_path` attempts to produce an audit path when supported by the hook and recording context, with basename fallback. The displayed path can therefore be less detailed than the information used for the decision. `lsm/file_permission` and `lsm/mmap_file` recheck covered descriptor I/O and mappings. The built-in basename recheck on those paths applies to managed workloads. `fexit/vfs_read` and `fexit/vfs_write` record positive transfer lengths on covered calls.
+**APIs and extracted fields.** `lsm/file_open` checks the resolved file’s inode and filesystem device against default and explicit rules and can inspect up to 32 ancestor directories. `bpf_d_path` attempts to produce an audit path when supported by the hook and recording context, with basename fallback. The displayed path can therefore be less detailed than the information used for the decision. `lsm/file_permission` and `lsm/mmap_file` recheck covered descriptor I/O and mappings. `fexit/vfs_read` and `fexit/vfs_write` record positive transfer lengths on covered calls.
 
-**Memory and behavior.** The Go sensitivity loader resolves an operator path to a device and inode, pins the object with an open descriptor, and installs typed rules into the active sensitivity snapshot. A file-identity rule follows the same object across hard links and renames. A replacement file at the same path has a new identity. Change and reload the relevant sensitivity policy for that replacement unless a protected directory or the basename rule already covers it. Turning off Layer 2 pauses the file gate and file observations while leaving Layer 6 independent.
+**Memory and behavior.** The Go sensitivity loader resolves an operator path to a device and inode, pins the object with an open descriptor, and installs typed rules into the active sensitivity snapshot. A file-identity rule follows the same object across hard links and renames. A replacement file at the same path has a new identity. Change and reload the relevant sensitivity policy for that replacement unless a protected directory already covers it. Reload the policy or restart the collector after rotating a default key. Turning off Layer 2 pauses the file gate and file observations while leaving Layer 6 independent.
 
-**Example.** The enrolled agent opens `/srv/app/.env` and receives `EPERM`. The receipt can report `protected_basename`. An additional explicit rule protects the same inode even if it later has a different filename.
+**Example.** The following explicit rule denies the enrolled agent’s open of `/srv/app/.env` with `EPERM`. The receipt can report `protected_file`. The rule follows the same inode across renames.
 
 ```json
 {

@@ -91,7 +91,7 @@ flowchart TD
 | Layer | Risk addressed | Implemented control and boundary |
 | --- | --- | --- |
 | [1. Process containment](#layer-1-process-tree-and-subshell-containment) | An agent's shell or helper process can act outside the AI framework. | Automatic UID monitoring covers every process for a selected host UID. Explicit enrollment covers a process tree or the configured nondelegated workload cgroup. The SDK, launcher, and OCI hook can enroll a workload before it starts. |
-| [2. Filesystem DLP](#layer-2-deterministic-filesystem-data-loss-prevention) | An agent can read or change credentials and other sensitive files using its ordinary Linux permissions. | Blocks filenames ending in `.env` and operator-protected files or directory trees. Managed mode also checks the basename rule on covered I/O and mappings. Access already granted through a memory mapping is outside this control. |
+| [2. Filesystem DLP](#layer-2-deterministic-filesystem-data-loss-prevention) | An agent can read or change credentials and other sensitive files using its ordinary Linux permissions. | Blocks default private-key identities and operator-protected files or directory trees on covered opens, I/O, and mappings. Access already granted through a memory mapping is outside this control. |
 | [3. Network egress](#layer-3-intent-bound-network-egress-control) | An enrolled workload can connect or send to unexpected services. | The UID authorization policy limits which destinations an agent can request. Covered IPv4 and IPv6 operations check the DNS snapshot or allowed IP literals. Managed sends include explicit UDP destinations and existing sockets. Optional TCP and UDP service rules restrict ports. The IP check cannot distinguish hostnames sharing an IP. |
 | [4. TLS audit](#layer-4-pre-encryption-https-payload-inspection) | Sensitive content can be handed to TLS even on a permitted connection. | Redacted audit findings come from up to 512 bytes per supported OpenSSL write. Sampling is optional. The finding does not determine whether the write completed, and other TLS implementations and split or unsampled content can escape observation. |
 | [5. Signed receipts](#layer-5-signed-execution-receipts-and-replay) | Reviewers need an integrity-checked record of what happened during a run. | Ed25519 receipts sign recorded kernel events, application reports, enrollment details, and coverage counters. A trusted public key verifies integrity. Missing events and self-reported application claims remain evidence boundaries. |
@@ -130,16 +130,11 @@ For automatic monitoring, the collector publishes a host UID snapshot. The hooks
 
 ### Layer 2. Deterministic Filesystem Data Loss Prevention
 
-#### Example. The agent tries to read `.env`
+Layer 2 protects installed OpenSSH host private keys, the Debian/Ubuntu snakeoil TLS private key, and the collector’s receipt signing key by device and inode. Public certificates and ordinary `.env` files follow normal Linux permissions. Add an explicit path for an application private key, a certificate bundle that includes a private key, or an environment file that contains secrets. A service that needs its own key can run outside the monitored workload scope.
 
-Suppose your Linux account owns a `.env` file that contains an API key, and your file permissions let you read it. The AI agent runs under the same account. If the agent starts `cat`, a tool that displays files, Layer 1 tracks `cat` as a child of the agent. Linux can then apply the guardrail to that `cat` process even though it runs as the file's owner.
+#### Example. The agent tries to read a protected `.env`
 
-1. **`cat` asks Linux to open `.env`.** A successful open would give `cat` a **file descriptor**, a numbered handle it could use to read the contents.
-2. **The ordinary permission check passes.** `cat` is running under your account, and your account has permission to read the file.
-3. **The guardrail checks the process and the filename.** This `cat` belongs to the tracked agent, and the filename ends in `.env`. Linux denies the open.
-4. **`cat` reports `Operation not permitted`.** Linux returns the error before giving `cat` a usable file descriptor for this open.
-
-The built-in rule is deterministic. It checks whether the caller is covered by an enrollment and whether the resolved basename ends in the case-sensitive suffix `.env`. The demo uses this suffix because environment files often contain credentials and a fixed rule keeps the example easy to reproduce. A filename such as `notes.txt` does not match the built-in suffix rule, but an operator can still protect that file explicitly.
+An operator adds `/srv/app/.env` with `deny_access: true`. The app account has Linux permission to read it. When the agent starts `cat`, Layer 1 tracks the child, and Layer 2 denies its open with `EPERM` because the resolved inode is on the deny list.
 
 #### Protect other files and directories
 
@@ -178,7 +173,7 @@ In the diagram, `openat()` is the request to open the file. `lsm/file_open` is t
 │                                                                                    │
 │ 3. security_file_open() calls the BPF LSM hook lsm/file_open.                      │
 │    • The caller's cgroup or standalone TGID selects the policy.                    │
-│    • The resolved basename in struct file ends in .env.                            │
+│    • The resolved file identity matches a deny rule.                            │
 │                                                                                    │
 │ 4. The hook returns -EPERM. It emits FILE BLOCKED if the event buffer has room.    │
 │    Linux releases the reserved fd slot without installing the opened file.         │
@@ -192,10 +187,10 @@ In the diagram, `openat()` is the request to open the file. `lsm/file_open` is t
 ```
 
 1. **Find the file and identify the caller.** `openat()` is the system call, or request to the kernel, shown in the diagram. The **Virtual File System (VFS)** is Linux's common interface for resolving paths and opening files. Once it has resolved this existing file and checked access, `security_file_open()` calls the **Linux Security Module (LSM)** hook. The eBPF program selects the caller's cgroup, PID, or UID policy. It preserves earlier BPF LSM denials and adds the enabled Guardrail file restrictions for enrolled callers. [File-open hook](bpf/guardrail.bpf.c)
-2. **Check the name the kernel resolved.** The **basename** is the last part of the pathname, such as `production.env` in `/app/production.env`. Linux holds that name in a directory entry, called a `dentry`, referenced by its `struct file` record. The program retrieves the name's location and length with `BPF_CORE_READ()` and reads the last four bytes with `bpf_probe_read_kernel()`. For names from 4 to 255 bytes, `.env` and `production.env` both match. The comparison is case-sensitive. The event’s path field is a separate copy for logging, so a shortened log name does not affect the decision. [Suffix check and event capture](bpf/guardrail.bpf.c#L133-L150)
+2. **Check the file identity.** The hook reads the resolved inode and filesystem device from Linux’s `struct file` and looks up that pair in the active policy. Directory rules can also match ancestors. The event path is recorded separately for diagnostics. [Identity lookup](bpf/sensitivity.bpf.h)
 3. **Return the error as part of the open.** A match returns `-EPERM` from the kernel hook for both read and write opens that reach it. Linux may already have reserved a descriptor number. On denial it releases that reservation without installing the file. The program receives `EPERM`, which `cat` prints as `Operation not permitted`. The kernel makes that decision immediately, even when the event queue is full or the Go daemon has yet to read the event. [Kernel hook and cleanup, v6.12](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L907-L965), [Descriptor reservation and installation, v6.12](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L1399-L1425)
 
-**Coverage.** Managed mode rechecks the built-in suffix on covered file I/O and mapping operations. Configured `deny_access` rules cover these operations in both managed and standalone mode. A symbolic link is a reference to another path. A normal open follows it to the target, so a target named `.env` still matches. A hard link is a second name for the same file object, or **inode**. A rule that follows the file across its names needs to check that identity. The standalone basename rule checks new opens. File contents already mapped into memory remain outside these checks. Metadata-only `O_PATH` handles also fall outside it. Those handles provide a path reference without direct access to read file contents. [Linux pathname resolution, v6.12](https://github.com/torvalds/linux/blob/v6.12/fs/namei.c#L3709-L3779), [Linux `O_PATH` handling, v6.12](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L907-L926)
+**Coverage.** Default and operator file rules apply to covered opens, I/O, and file-backed mappings in managed and standalone mode. A hard link and a normal open through a symlink resolve to the protected inode. An atomic replacement creates a new inode, so reload the policy or restart after key rotation. Bytes already in memory and metadata-only `O_PATH` handles remain outside these checks. [Linux pathname resolution, v6.12](https://github.com/torvalds/linux/blob/v6.12/fs/namei.c#L3709-L3779), [Linux `O_PATH` handling, v6.12](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L907-L926)
 
 ### Layer 3. Intent-Bound Network Egress Control
 
@@ -318,12 +313,12 @@ A TLS-terminating proxy is another place to inspect plaintext. In that design th
 
 #### Example. Review what the agent did after it exits
 
-Imagine you run the Python demo and come back after it finishes. You want to know whether it reached the approved test server, which child tried to open `.env`, and what Linux blocked. Layer 5 puts the evidence from that run in one **execution receipt**. The receipt is a JSON file with a timeline and a digital signature.
+Imagine you run the Python demo and come back after it finishes. You want to know whether it reached the approved test server, which child tried to open the explicitly protected `.env`, and what Linux blocked. Layer 5 puts the evidence from that run in one **execution receipt**. The receipt is a JSON file with a timeline and a digital signature.
 
 | During the demo | What you can see in the receipt |
 | --- | --- |
 | Python sends `GET /audit` and `POST /dlp` to the local HTTPS test server. | The SDK records both synthetic requests and the server's `204` responses. The daemon records an allowed IPv4 connection and can record a redacted `AWS_SECRET` finding from the test POST. |
-| Python starts `cat` to open the fixture's `.env`. | Linux records the parent and child process IDs. The file hook records that it blocked `cat` from opening `.env`. The demo records that the child reported `Operation not permitted`. |
+| Python starts `cat` to open the explicitly protected fixture `.env`. | Linux records the parent and child process IDs. The file hook records that it blocked `cat` from opening `.env`. The demo records that the child reported `Operation not permitted`. |
 | Python tries to connect to the unapproved test address `192.0.2.1:443`. | The network hook records the destination and its block decision. The demo records the `EPERM` error it received. |
 
 #### How the daemon records, signs, and replays the run
@@ -360,7 +355,7 @@ Imagine you run the Python demo and come back after it finishes. You want to kno
 3. **Lock in the timeline when the run ends.** Each entry gets a **hash**, a value calculated from its contents and the previous entry's hash. Changing or removing an entry breaks the chain as written. After the root agent exits, the daemon drains queued events and uses its Ed25519 private key to sign the receipt, including the chain and enrollment details. The standalone default is `/var/lib/agent-guardrail/receipts`. The managed systemd unit uses `/var/lib/agent-guardrail/worker-receipts`. [Receipt recorder](internal/receipt/recorder.go), [Signing and file publication](internal/receipt/signer.go)
 4. **Verify first, then replay.** The private signing key stays with the daemon. A reviewer uses a trusted copy of its public key, `signing.pub`, to check the signature. Replay also recalculates the hashes before using the receipt. For the Python demo, the recorded `204` response, file-denial result, and connection error stand in for the live operations. The same Python checks can run again with the daemon stopped and the HTTPS fixture removed. [Receipt verification](internal/receipt/replay.go), [Demo replay](agent_demo.py)
 
-Run `python3 agent_demo.py` to produce a receipt. Once the daemon logs its path, pass that JSON file and a trusted copy of its public key to the replay command.
+Run `python3 agent_demo.py --protected-file /path/to/demo/.env` with the configured demo fixture to produce a receipt. Once the daemon logs its path, pass that JSON file and a trusted copy of its public key to the replay command.
 
 ```sh
 python3 agent_demo.py --replay /path/to/receipt.json --receipt-public-key /trusted/path/signing.pub
@@ -632,7 +627,7 @@ Layer 8 can tie an alert to the evidence in the same signed receipt. During reco
 | Report item | What it establishes |
 | --- | --- |
 | Trigger and supporting events | Shows the recorded action and decision. A request error from the application and a kernel denial are separate kinds of evidence. |
-| Enforcement rule and policy snapshot | Distinguishes the Layer 8 detector rule from a recorded kernel enforcement rule. Examples include `egress_address_allowlist`, `egress_service_allowlist`, `sensitivity_receiver_allowlist`, and `protected_basename`. The signed network fingerprint includes managed or standalone mode, resolved addresses, and TCP or UDP service restrictions. The report also displays those settings. Host configuration, file identity rules, and sensitivity policy are outside this fingerprint. |
+| Enforcement rule and policy snapshot | Distinguishes the Layer 8 detector rule from a recorded kernel enforcement rule. Examples include `egress_address_allowlist`, `egress_service_allowlist`, `sensitivity_receiver_allowlist`, and `protected_file`. The signed network fingerprint includes managed or standalone mode, resolved addresses, and TCP or UDP service restrictions. The report also displays those settings. Host configuration, file identity rules, and sensitivity policy are outside this fingerprint. |
 | Signer and coverage | Shows which trusted key verified the receipt, along with observed loss and omitted findings. Verification applies to the source receipt. The JSON report is a derived view. |
 
 #### Repeatable Linux incident demo
@@ -715,7 +710,7 @@ Runtime controls
   TLS and Layer 8   → asynchronous audit and signed findings
 ```
 
-1. **Keep file policy scoped and explicit.** The base `.env` rule matches the resolved basename suffix. The operator can deny covered access to configured files and directory trees by identity and ancestry, or apply sensitivity labels where the workload needs access. These mechanisms do not revoke access through every pre-existing descriptor or protect secrets already copied into memory. Use cgroups, namespaces, and workload-level access controls for broader isolation. [File-open hook](bpf/guardrail.bpf.c), [Sensitivity policy](internal/sensitivity/policy_linux.go)
+1. **Keep file policy scoped and explicit.** Default private-key denials match the resolved file identity. The operator can deny covered access to configured files and directory trees by identity and ancestry, or apply sensitivity labels where the workload needs access. These mechanisms do not revoke access through every pre-existing descriptor or protect secrets already copied into memory. Use cgroups, namespaces, and workload-level access controls for broader isolation. [File-open hook](bpf/guardrail.bpf.c), [Sensitivity policy](internal/sensitivity/policy_linux.go)
 2. **Resolve and enforce both IP families.** The base allowlist covers IPv4 and IPv6 connects and covered sends in managed mode. Operator-configured TCP and UDP service rules narrow the allowed ports. Layer 6 receiver policy can grant specific labels to both IP families. [Connect hook](bpf/guardrail.bpf.c), [Send hook](bpf/sensitivity.bpf.h)
 3. **Contain the enrolled workload.** The managed worker retains a dedicated cgroup kill handle. It can use that handle for authorized responses and when the enrolled root exits. During normal reaping, the worker waits for the cgroup to empty before retiring its policy. In standalone mode, a PID tracking failure can trigger a termination request for the verified root. [Cgroup containment](internal/registration/cgroup_linux.go)
 4. **Protect the guardrail lifecycle.** A hardened systemd unit supplies a bounded capability set, restricted filesystem view, private state directory, and a group-restricted runtime socket. Validate capabilities and sandbox settings on each supported kernel. Daemon self-protection against an authorized root administrator or a process that can alter the host kernel remains outside the guardrail's trust boundary. [Systemd unit](deploy/agent-guardrail.service)
@@ -754,7 +749,7 @@ Operator verifies expected repository/workflow identity and provenance
 | TLS and data handling | Inspection covers individual writes to the selected OpenSSL library. Secrets beyond the sample limit, split across writes, or handled by another TLS implementation can escape detection. Plaintext is present in the ring buffer and daemon memory during inspection, so both are part of the trusted boundary. |
 | Availability and capacity | Enforcement lasts while the loader holds the BPF links. Managed workloads use cgroup membership for covered enforcement and retain that policy until their cgroup empties during normal reaping. Standalone mode still depends on per-process entries. |
 
-The included demo uses a local HTTPS fixture and synthetic data. It exercises successful HTTPS, denial of a child process's `.env` open, denial of an unapproved IPv4 connect, and redacted audit output. See the build and run instructions for the Linux prerequisites. [Demo](agent_demo.py), [README](README.md)
+The included demo uses a local HTTPS fixture and synthetic data. It exercises successful HTTPS, denial of a child process's open of an explicitly protected `.env`, denial of an unapproved IPv4 connect, and redacted audit output. See the build and run instructions for the Linux prerequisites. [Demo](agent_demo.py), [README](README.md)
 
 ## 6. Standalone evidence console
 
@@ -785,14 +780,14 @@ sequenceDiagram
     O->>A: Save revision r3 with filesystem protection on
     C->>A: Poll assigned profile
     A-->>C: Return r3 with filesystem protection enabled
-    C->>K: Restore the built-in .env block and saved custom denials
+    C->>K: Restore default private-key protection and saved custom denials
     C->>A: Report active r3
 ```
 
 | Layer | What turning it off pauses |
 | --- | --- |
 | 1 · Enrollment | New launcher and OCI enrollments, and enforcement and monitoring for enrolled workloads. Existing membership is retained so coverage can resume for workloads still enrolled |
-| 2 · Filesystem | File-layer observations, custom path denials, and the built-in `.env` block. Layer 6 can still label file access |
+| 2 · Filesystem | File-layer observations, custom path denials, and default private-key protection. Layer 6 can still label file access |
 | 3 · Egress | Destination and service enforcement on covered connections and sends. Sensitivity-based egress can still deny traffic |
 | 4 · TLS | OpenSSL sampling and pattern observations, including built-in and custom patterns |
 | 5 · Receipts | Receipt capture. Sessions ending during the pause produce no signed receipt. Enabled live findings can continue |
@@ -800,7 +795,7 @@ sequenceDiagram
 | 7 · Accelerators | The accelerator device gate and configured runtime probes and responses |
 | 8 · Runtime findings | Kernel and application-driven findings, including configured dependency advisories |
 
-Layer switches preserve rules in the profile. Save a new revision to toggle them. Editing or deleting a list entry changes that rule. Clearing the layer clears its editable rules. The built-in `.env` block stays on when custom paths are cleared and Layer 2 remains enabled. Resetting the signed receipt directory restores the default output location.
+Layer switches preserve rules in the profile. Save a new revision to toggle them. Editing or deleting a list entry changes that rule. Clearing the layer clears its editable rules. Default private-key protection stays on when custom paths are cleared and Layer 2 remains enabled. Resetting the signed receipt directory restores the default output location.
 
 Live egress grants update for automatically monitored UIDs and for existing launcher and OCI enrollments. An explicit session retains its original requested address ceiling and DNS snapshot. Removing its principal revokes covered IP egress while Layer 3 is enabled. Enrollment root updates apply to future enrollments. Existing managed cgroups keep their pinned scope. Accelerator updates switch device grants and runtime probe generations together. Gaps in allocation accounting can suppress automatic termination after a probe change. [Revision apply](internal/daemon/deployment_linux.go), [Collector polling](internal/deployment/poll.go), [Detailed rollout sequence](DETALIED-DESIGN.md#live-policy-rollout)
 

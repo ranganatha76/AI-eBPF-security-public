@@ -1,6 +1,6 @@
 # AI eBPF Runtime Guardrail
 
-The Go daemon enrolls an agent over a group-restricted Unix socket. A root-managed authorization policy binds kernel-authenticated UIDs to approved destinations. Linux BPF LSM checks new IPv4 and IPv6 connections against per-registration allowlists, blocks `.env` opens, and applies sensitivity controls to covered sends. A process-tracking failure quarantines the known tracked tree and triggers termination of the enrollment root. OpenSSL probes audit individual TLS writes and log redacted secret-pattern labels and HTTP methods.
+The Go daemon enrolls an agent over a group-restricted Unix socket. A root-managed authorization policy binds kernel-authenticated UIDs to approved destinations. Linux BPF LSM checks new IPv4 and IPv6 connections against per-registration allowlists, blocks access to protected private keys and configured paths, and applies sensitivity controls to covered sends. A process-tracking failure quarantines the known tracked tree and triggers termination of the enrollment root. OpenSSL probes audit individual TLS writes and log redacted secret-pattern labels and HTTP methods.
 
 ## Layout
 
@@ -246,7 +246,7 @@ spec:
   containers:
     - name: smoke
       image: busybox:1.37.0
-      command: ["/bin/sh", "-ec", "test -f /fixtures/fixture.env && cat /fixtures/message.txt && ! cat /fixtures/fixture.env"]
+      command: ["/bin/sh", "-ec", "cat /fixtures/message.txt && cat /fixtures/fixture.env"]
       securityContext:
         allowPrivilegeEscalation: false
         capabilities:
@@ -264,7 +264,7 @@ kubectl -n guardrail-lab get pod guardrail-smoke -o wide
 kubectl -n guardrail-lab logs guardrail-smoke
 ```
 
-Use an approved BusyBox image from your registry if your cluster requires one. The Pod should complete, and its log should show `allowed` followed by an `Operation not permitted` error for the synthetic `.env` file. A different error is not evidence of the Guardrail denial. Use `kubectl -n guardrail-lab describe pod guardrail-smoke` if it fails to start. On the selected node, check `sudo journalctl -u agent-guardrail.service -n 100 --no-pager` for container enrollment and the signed receipt path. [Restricted Pod Security requirements](https://kubernetes.io/docs/concepts/security/pod-security-standards/)
+Use an approved BusyBox image from your registry if your cluster requires one. The Pod should complete and log `allowed` followed by `synthetic`. Ordinary application `.env` files remain readable by default. Use the single-host test below to verify an explicit deny rule. Use `kubectl -n guardrail-lab describe pod guardrail-smoke` if it fails to start. On the selected node, check `sudo journalctl -u agent-guardrail.service -n 100 --no-pager` for container enrollment and the signed receipt path. [Restricted Pod Security requirements](https://kubernetes.io/docs/concepts/security/pod-security-standards/)
 
 #### Optional automatic enrollment with Kyverno
 
@@ -279,13 +279,13 @@ Keep namespace and node enrollment labels under administrator control, and keep 
 
 ### Check both enrollment paths on Linux
 
-With Layer 8 enabled, prepare two harmless files before launch in a disposable lab workload, one named `message.txt` and the other `fixture.env`. For a single server, make them readable to the workload account. For Kubernetes, mount them from a read-only ConfigMap. Run the following command under the single-server launcher or as the selected Pod's application command, using the fixture paths for that deployment:
+With Layer 8 enabled, create readable test files at `/fixtures/message.txt` and `/fixtures/fixture.env` on a disposable Linux host. Add `{"path":"/fixtures/fixture.env","deny_access":true}` to the sensitivity policy's `paths` array and load it in the collector. Run the following under the single-server launcher:
 
 ```sh
 cat /fixtures/message.txt && ! cat /fixtures/fixture.env
 ```
 
-Confirm that the first read succeeds and the second reports `Operation not permitted`. After the workload exits, verify the receipt with `-layer8-report`. The file finding's trigger should resolve to the kernel denial and show `protected_basename`. For Kubernetes, repeat after recreating the Pod and confirm the new receipt has a different container ID. In a disposable environment, also confirm that a new process cannot start through either enrollment path when the guardrail socket is unavailable.
+The first read succeeds and the second reports `Operation not permitted`. After the workload exits, verify the receipt with `-layer8-report`. The finding should reference the `protected_file` denial. The Pod test above verifies enrollment with a readable ConfigMap. In a disposable environment, also confirm that a new workload cannot start through either explicit enrollment path when the Guardrail socket is unavailable.
 
 ### Verify releases and enforce Kubernetes admission
 
@@ -295,13 +295,13 @@ Install Kyverno with ClusterPolicy support, grant its admission controller read 
 
 If Clang lives outside the default path, use `make build CLANG=/path/to/clang`. The daemon looks for system OpenSSL and accepts an override with `-libssl /path/to/libssl.so`. Select the library that the agent actually loads. With TLS audit enabled (the default), startup requires at least one working OpenSSL probe. Use `-tls-audit=false` when an approved gateway handles content checks or plaintext samples must stay out of the daemon. Receipt storage remains required.
 
-Run the demo as an ordinary user in a second terminal.
+To run the demo, create a readable synthetic file at an absolute path such as `/path/to/demo/.env`. Add that path to the sensitivity policy with `deny_access: true` and load it using `-sensitivity-policy` or deploy it from the console. Then run the demo as the ordinary workload user:
 
 ```sh
-python3 agent_demo.py
+python3 agent_demo.py --protected-file /path/to/demo/.env
 ```
 
-The demo starts a local HTTPS fixture, sends a synthetic DLP marker to it, and checks that a child opening a temporary `.env` and an unapproved IPv4 `connect()` both fail with `EPERM`. It uses no API credentials. The fixture prefers the host's routed IPv4 address so it exercises the allowlist and falls back to loopback on a host without a route. Use `--listen-ip` to specify an assigned address. If the daemon uses `-socket`, pass the same path via the demo's `--socket` option.
+The demo starts a local HTTPS fixture, sends a synthetic DLP marker, and checks that the explicitly protected `.env` open and an unapproved IPv4 connection fail with `EPERM`. It uses synthetic data. Pass `--listen-ip` to select a local IPv4 address, or `--socket` to use a custom collector socket.
 
 The daemon should emit `[TLS AUDIT]`, `[DLP SECRET LEAK DETECTED]`, `[FILE BLOCKED]`, and `[EGRESS BLOCKED]`. The first two require that the agent's OpenSSL library matches the attached probes.
 
@@ -346,10 +346,10 @@ The replay command returns the captured result without contacting the MCP server
 
 ### Replay the Python demo end to end
 
-A normal demo run records its synthetic prompt, the plaintext HTTPS bytes sent by the fixture client, and the inputs and results of its four checks.
+A normal demo run records its synthetic prompt, the plaintext HTTPS bytes sent by the fixture client, and the inputs and results of its four checks. Use the explicitly protected fixture from the demo instructions above.
 
 ```sh
-python3 agent_demo.py
+python3 agent_demo.py --protected-file /path/to/demo/.env
 ```
 
 After the daemon seals the receipt, rerun the same Python checks against the signed outcomes. Replay works with the daemon stopped and the fixture removed.
@@ -502,7 +502,7 @@ The verifier prints the linked kernel denial, its supporting application report,
 - The socket defaults to `/run/agent-guardrail/agent.sock` and mode `0660`. The JSON request specifies `pid`, a positive `session_id`, and `allowed_domains` as hostnames or IP literals. The daemon validates the PID against kernel peer credentials and authorizes the UID and destinations through the required root-managed registration policy. A successful response is `{"status":"protected"}`. Run the daemon and agent in the host PID namespace.
 - For **explicit enrollment**, start the launcher or SDK before spawning children, or use the configured Kubernetes OCI hook. Surviving descendants retain file enforcement and lose allowlisted egress after the root's registration is reaped. DNS results are snapshotted at enrollment.
 - Layer 3 checks new IPv4 and IPv6 `connect()` calls against the resolved address allowlist; loopback is allowed. Tagged-session sends are rechecked at send time, including IPv6 and explicit datagram destinations. Managed mode checks covered IP sends for unlabeled sessions too, including explicit datagrams and existing sockets. Hostname ambiguity on shared IPs still requires an egress gateway for hostname-level authorization.
-- File enforcement applies to `.env` basenames at open time. The TLS audit examines the first 512 bytes of each OpenSSL `SSL_write` or `SSL_write_ex` independently. Alerts are observational and omit raw request data.
+- Layer 2 protects standard OpenSSH host private keys, the Debian/Ubuntu snakeoil TLS private key when present, and the collector’s receipt signing key. It also enforces explicit file and directory deny rules on covered opens, I/O, and mappings. Public certificates and ordinary `.env` files follow regular Linux permissions unless explicitly protected. The TLS audit examines the first 512 bytes of each OpenSSL `SSL_write` or `SSL_write_ex` independently. Alerts are observational and omit raw request data.
 - Protection lasts while the daemon is attached. The PID map, allowlist, quarantine map, and event buffer have fixed capacities. Per-enrollment event drops and process-tracking failures are counted. Standalone mode uses PID lineage and may lose coverage after a failed child insertion. Managed mode applies the policy directly to the enrolled cgroup.
 
 ## Enterprise deployment assets
@@ -513,6 +513,17 @@ The verifier prints the linked kernel denial, its supporting application report,
 ## Standalone security console
 
 The React console, Go control-plane API, and PostgreSQL run as separate services. Linux collectors enforce policy and seal receipts locally. One console can manage multiple collectors and show incidents from multiple hosts, including hosts that enforce local policy files. Import completed receipts through the UI or the API. Add a trusted copy of each collector's `signing.pub` to the console trust directory before importing its receipts.
+
+### Configure the console ports
+
+The UI defaults to `http://127.0.0.1:5173` on the console host. When a port is busy, copy the [configuration template](.env.example) to `.env` at the repository root if you haven't created it yet. Edit the port and restart the affected service.
+
+| Setting | Default | Used by |
+| --- | --- | --- |
+| `GUARDRAIL_CONSOLE_PORT` | `5173` | Docker Compose, `npm run dev`, and `npm run preview` |
+| `GUARDRAIL_LOCAL_API_PORT` | `8081` | The native Go API startup command and the Vite API proxy |
+
+Run Compose from the repository root so it loads `.env`. If you change the native API port, restart the API and the UI so the listener and proxy use the same port. If you change the UI port, update the browser URL and any HTTPS reverse proxy that forwards to it.
 
 ### Run with Docker Compose
 
@@ -526,21 +537,21 @@ export GUARDRAIL_OPERATOR_TOKEN="$(openssl rand -hex 32)"
 docker compose -f compose.console.yaml up --build
 ```
 
-Open `http://127.0.0.1:8080` and sign in with the operator token to import a completed receipt. Save the initial secrets in your deployment secret store. The Compose database initializes its password when its data volume is empty. Restarting an existing deployment requires the configured database password.
+Open `http://127.0.0.1:5173` or use the UI port you set in `.env`. Sign in with the operator token to import a completed receipt. Save the initial secrets in your deployment secret store. The Compose database initializes its password when its data volume is empty. Restarting an existing deployment requires the configured database password.
 
 ```sh
 curl --fail-with-body \
   --header "Authorization: Bearer ${GUARDRAIL_OPERATOR_TOKEN}" \
   --header "Content-Type: application/octet-stream" \
   --data-binary @/path/to/receipt.json \
-  http://127.0.0.1:8080/api/receipts
+  http://127.0.0.1:5173/api/receipts
 ```
 
 Readers and operators can investigate and download the signed original. Only operators can import. Identical imports can be retried safely. For independent verification, use the downloaded file and the collector's trusted public key with the replay command above.
 
 The incident view shows signed Layer 1–8 evidence available in each receipt. It links Layer 8 findings to their original trigger and supporting events when present. Review capture loss, the effective network policy digest, and rule IDs alongside any recorded denial. The coverage catalog describes all 12 Layer 8 scenarios and shows which ones produced findings in the selected receipt.
 
-For a shared deployment, terminate HTTPS at your ingress and keep the API and database private. Use a dedicated database and configure backup and retention for both metadata and receipt bytes. The bundled deployment uses one administrative trust domain with shared role tokens. The UI reports imported, sealed evidence and does not provide live workload telemetry or enforce policy. Downloads contain the complete signed receipt, which can include sensitive application evidence. Limit token distribution accordingly. The signer and hash chain authenticate the signed record. Capture counters and evidence sources qualify what that record can establish.
+For customer access, run an HTTPS reverse proxy on the console host, forward requests to the configured loopback UI port, and share the proxy's HTTPS URL with users and remote collectors. Keep the API and database private. Use a dedicated database and configure backup and retention for both metadata and receipt bytes. The bundled deployment uses one administrative trust domain with shared role tokens. The UI reports imported, sealed evidence and does not provide live workload telemetry or enforce policy. Downloads contain the complete signed receipt, which can include sensitive application evidence. Limit token distribution accordingly. The signer and hash chain authenticate the signed record. Capture counters and evidence sources qualify what that record can establish.
 
 ### Run directly on macOS without Docker
 
@@ -580,7 +591,8 @@ cp /path/to/signing.pub "$console_state/trust/collector.pub"
 export GUARDRAIL_TRUSTED_KEY_DIR="$console_state/trust"
 export GUARDRAIL_OPERATOR_TOKEN="$(cat "$console_state/operator-token.txt")"
 export GUARDRAIL_READER_TOKEN="$(cat "$console_state/reader-token.txt")"
-export GUARDRAIL_API_ADDRESS=127.0.0.1:8081
+if [ -f .env ]; then . ./.env; fi
+export GUARDRAIL_API_ADDRESS="127.0.0.1:${GUARDRAIL_LOCAL_API_PORT:-8081}"
 export DATABASE_URL="postgres://guardrail:$(cat "$console_state/database-password.txt")@127.0.0.1:15447/postgres?sslmode=disable"
 (cd controlplane && go run .)
 ```
@@ -588,14 +600,15 @@ export DATABASE_URL="postgres://guardrail:$(cat "$console_state/database-passwor
 **3. Start the React console.** From the repository root in a third terminal, check the API and serve the local build.
 
 ```sh
-curl --fail http://127.0.0.1:8081/readyz
+if [ -f .env ]; then . ./.env; fi
+curl --fail "http://127.0.0.1:${GUARDRAIL_LOCAL_API_PORT:-8081}/readyz"
 cd ui
 npm ci
 npm run build
-npm exec -- vite preview --host 127.0.0.1 --port 5173 --strictPort
+npm run preview
 ```
 
-Open http://127.0.0.1:5173 and sign in with the contents of `operator-token.txt`. In **Policies**, create a profile, add a registration principal with the workload's host UID, and open **L2, L6 · File & data protection**. The **ⓘ** buttons show examples for each layer. To add an explicit rule for a file on the Linux collector, enter the following in **Sensitivity policy JSON** and save the revision.
+Open `http://127.0.0.1:5173` or use the UI port you set in `.env`. Sign in with the contents of `operator-token.txt`. In **Policies**, create a profile, add a registration principal with the workload's host UID, and open **L2, L6 · File & data protection**. The **ⓘ** buttons show examples for each layer. To add an explicit rule for a file on the Linux collector, enter the following in **Sensitivity policy JSON** and save the revision.
 
 ```json
 {
@@ -605,7 +618,7 @@ Open http://127.0.0.1:5173 and sign in with the contents of `operator-token.txt`
 }
 ```
 
-Use the collector's actual file path. If a policy already has a `paths` array, append the entry there. The collector also has a built-in rule for filenames ending in `.env`. Saving a revision makes it available to connected collectors and creates exportable files for standalone deployment. [Policy deployment](#author-and-deploy-a-policy-profile)
+Use the collector's actual file path. If a policy already has a `paths` array, append the entry there. Use this rule when an environment file contains secrets. Application private keys and files that bundle a certificate with a private key can use the same rule. Saving a revision makes it available to connected collectors and creates exportable files for standalone deployment. [Policy deployment](#author-and-deploy-a-policy-profile)
 
 Use **Import receipt** with a signed receipt and its corresponding trusted public key configured on the API. Open the imported receipt in **Incident Explorer** to review its findings and evidence or download the signed original.
 
@@ -637,9 +650,9 @@ For manual file deployment, install the exported files in a root-owned directory
 
 Each line shows a daemon argument and its value. Include the sensitivity and accelerator options when those files are present. In manual systemd deployments preserve arguments for privileges, listener settings, and the worker identity. Where runtime JSON owns a setting, remove the corresponding explicit CLI flag. Explicit flags take precedence. The OCI hook uses the Kubernetes cgroup root in its own runtime configuration. Restart manually configured collectors to load the files and re-enroll managed workloads or recreate selected Pods as appropriate. Roll back by redeploying an earlier export. For connected collectors, save the desired earlier settings as a new revision.
 
-Built-in rules such as covered `.env` protection and Layer 8 detector logic are part of the collector. The signed-receipt database uses its own trust directory and retention settings.
+Built-in rules such as default private-key protection and Layer 8 detector logic are part of the collector. The signed-receipt database uses its own trust directory and retention settings.
 
-Use the layer switches to pause policy during an incident. For example, turn off **Enable filesystem protection** to pause file monitoring, custom path denials, and the built-in `.env` block. Clearing custom paths leaves the built-in rule active while filesystem protection is enabled. The switches preserve saved rules and store the paused layer numbers in `disabled_layers` in `runtime.json`. Save after changing a switch, confirm the active revision under **Linux collectors**, and save another revision after turning the layer back on. [Layer switch behavior](DESIGN.md#live-rollout-and-layer-switches)
+Use the layer switches to pause policy during an incident. For example, turn off **Enable filesystem protection** to pause file monitoring, custom path denials, and default private-key protection. Clearing custom paths preserves default private-key protection while Layer 2 is enabled. Reload the policy or restart the collector after rotating keys at protected paths so the new inodes are picked up. The switches preserve saved rules and store the paused layer numbers in `disabled_layers` in `runtime.json`. Save after changing a switch, confirm the active revision under **Linux collectors**, and save another revision after turning the layer back on. [Layer switch behavior](DESIGN.md#live-rollout-and-layer-switches)
 
 Enrollment is the scope for the other layers. Turning it off pauses monitoring and enforcement for enrolled workloads and prevents new enrollment. Turning it back on resumes coverage for workloads that are still enrolled. Pausing signed receipt capture skips activity during the pause and suppresses receipts for sessions that end during it. Live TLS and runtime findings continue if those layers remain enabled.
 
