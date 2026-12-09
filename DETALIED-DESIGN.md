@@ -107,7 +107,7 @@ flowchart LR
   Workload -->|"Covered file and network operations"| Kernel
 ```
 
-For **every process under UID `501`**, select the host’s collector under **Workloads → Manual enrollment**, add `501` in **Enroll by UID**, and save the UID list. In local-file mode, set `monitor_uids` in `runtime.json`. Once the collector applies the selection, the kernel identifies those processes on their next covered operation. The workload starts normally. Automatic monitoring uses the UID selection even when there is no matching Egress principal. While Egress enforcement is on, an empty grant blocks covered non-loopback traffic.
+For **every process under UID `501`**, select the host’s collector under **Workloads → Enroll workload**, add `501` in **Enroll by UID**, and save the UID list. In local-file mode, set `monitor_uids` in `runtime.json`. Once the collector applies the selection, the kernel identifies those processes on their next covered operation. The workload starts normally. Automatic monitoring uses the UID selection even when there is no matching Egress principal. While Egress enforcement is on, an empty grant blocks covered non-loopback traffic.
 
 For **one workload and its children**, leave its UID out of automatic monitoring if you want to avoid covering unrelated processes under that account. Authorize the UID in **Network egress** or in local `registration.json`. Start the collector and then start the workload through the launcher. The collector checks the launcher's actual Linux PID and UID and installs the policy before returning a successful enrollment response.
 
@@ -132,7 +132,7 @@ For Kubernetes, an administrator can enter `2000` in both **Kubernetes profile U
 
 ### Author, export, and deploy
 
-The console stores named profiles as immutable revisions. The profile’s **Workload enrollment** section configures cgroup roots. **Workloads → Manual enrollment** manages collector-specific UID and PID enrollment. **Workloads → Discovered agents** shows each reported root, collector, and applied profile revision. **Collectors** manages registrations and rollout status. **Network egress** assigns destinations and services to UID principals in the profile. **Save revision** publishes the complete profile draft, with each layer switch stored in `runtime.json`. **Save UID list** changes only the selected collector’s UID revision. The API validates both inputs. The collector resolves the host's own paths, interfaces to runtime libraries, cgroups, and devices. For manual file deployment, explicit daemon flags take precedence over matching JSON fields.
+The console stores named profiles as immutable revisions. **Workloads → Enrollment settings** configures profile-wide monitoring, cgroup roots, and AI discovery. **Workloads → Enroll workload** manages collector-specific UID and PID enrollment. **Workloads → Discovered agents** shows each reported root, collector, and applied profile revision. **Collectors** manages registrations and rollout status. **Network egress** assigns destinations and services to UID principals in the profile. **Save revision** publishes the complete profile draft, with each layer switch stored in `runtime.json`. **Save UID list** changes only the selected collector’s UID revision. The API validates both inputs. The collector resolves the host's own paths, interfaces to runtime libraries, cgroups, and devices. For manual file deployment, explicit daemon flags take precedence over matching JSON fields.
 
 | File | Example input | Who consumes it |
 | --- | --- | --- |

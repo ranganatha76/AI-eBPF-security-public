@@ -204,6 +204,8 @@ In the diagram, `openat()` is the request to open the file. `lsm/file_open` is t
 
 ### Network egress
 
+An operator can bind network egress grants to a managed systemd unit or an exact Kubernetes namespace and Pod name. For systemd, the collector matches the service’s direct child cgroup under its configured root. For Kubernetes, the root OCI hook forwards containerd’s Pod metadata and the collector checks the Pod UID against the validated container cgroup. Bound sessions use operator-controlled grants. If a later revision removes the binding, their egress grants are revoked. The receipt records the binding identity. [Workload binding setup](README.md#bind-network-egress-to-a-workload) · [Selection logic](internal/registration/workload_policy_linux.go)
+
 #### Example. The agent tries to connect to another server
 
 **Egress** means network traffic going out. Suppose the agent needs to send a status update to `api.example.com`. Your machine may be able to connect to many servers. The agent declares the status server as the destination it needs, and the guardrail ties the session's network policy to that declaration. That is what **intent-bound** means here.
@@ -779,7 +781,7 @@ The receipt view includes an evidence timeline, coverage by security feature, an
 
 The console indexes completed receipts received through the import API. Observed activity, a recorded kernel denial, an application report, and a timing correlation carry different evidentiary weight. A receipt that contains no observation for a feature does not establish its configuration or enforcement status. See the [standalone console deployment instructions](README.md#standalone-security-console).
 
-Operators author versioned profiles in the console. Enrollment and Egress have separate JSON editors. The other tabs cover file and data protection, TLS and receipts, accelerators, and runtime findings. PostgreSQL preserves revisions and rejects stale edits. Operators can export files for manual deployment or assign the profile to connected collectors.
+Operators author versioned profiles in the console. **Workloads → Enrollment settings** edits profile-wide monitoring, enrollment roots, and AI discovery. **Policies** groups security controls such as network egress, file protection, TLS and receipts, accelerators, and runtime findings. PostgreSQL preserves revisions and rejects stale edits. Operators can export files for manual deployment or assign the profile to connected collectors.
 
 <a name="live-rollout-and-layer-switches"></a>
 
@@ -822,6 +824,10 @@ Feature switches preserve rules in the profile. Save a new revision to toggle th
 Live egress grants update for automatically monitored UIDs and for existing launcher and OCI enrollments. An explicit session retains its original requested address ceiling and DNS snapshot. Removing its principal revokes covered IP egress while Network egress is enabled. Enrollment root updates apply to future enrollments. Existing managed cgroups keep their pinned scope. Accelerator updates switch device grants and runtime probe generations together. Gaps in allocation accounting can suppress automatic termination after a probe change. [Revision apply](internal/daemon/deployment_linux.go), [Collector polling](internal/deployment/poll.go), [Detailed rollout sequence](DETALIED-DESIGN.md#live-policy-rollout)
 
 The browser uses the central API to show each collector's active revision, latest revision, last check-in, and update error. For hosts on a LAN, point collectors at the same reachable HTTPS endpoint. Each host's loopback address refers to that host. Incident Explorer accepts manual imports and opt-in automatic uploads from managed collectors. A collector can upload only receipts signed by the independently trusted public key an operator bound to that credential. The API verifies the signed bytes before indexing them and records the authenticated collector as delivery metadata. Collectors retry a private on-disk outbox independently of policy polling. [Collector setup](README.md#deliver-signed-receipts-automatically) · [Receipt authorization](controlplane/collector_receipts.go) · [Linux uploader](internal/deployment/receipts_linux.go)
+
+Discovered roots report an enrollment identifier generated with 128 random bits, together with the PID, name, and UID. An operator can add an egress override for that identifier in a profile revision. The collector resolves the new destinations and publishes its existing explicit egress update for the matched tree. Removing the rule restores the inherited UID grants. A reused PID or a new collector enrollment gets a different identifier. The receipt identifies the discovered agent and records effective egress updates. [Discovery inventory](internal/registration/discovery_linux.go) · [Live egress updates](internal/registration/server_linux.go)
+
+The Workloads console reads discovered processes in pages of up to 25 rows. The API filters by agent, PID, UID, collector, or profile, and uses the collector ID and PID as a continuation cursor. An open workload page polls only that enrollment and checks its discovery instance ID before showing its current status. The collector and manual enrollment views can fetch collector metadata without agent inventories. The current query reads each collector's bounded inventory from PostgreSQL JSON; filtered fleet searches still need load testing. [Workload API](controlplane/workloads.go)
 
 ### Product development priorities
 
