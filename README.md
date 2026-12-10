@@ -221,6 +221,16 @@ Open **Incident Explorer → Monitor evidence** for verified receipts with would
 
 For local JSON, set `"monitor_layers": [2, 3, 6, 7]` in the runtime configuration, or list only the features you want to preview. Remove the entries to enforce again. Disabled features stay off. Monitor lets a matching policy denial proceed and still records the decision. Linux permissions, other enforcing features, administrative revocation, existing quarantine, and coverage-loss safeguards can still block or stop the workload.
 
+### Draft allowlists from a signed receipt
+
+In **Incident Explorer → All receipts**, open an execution receipt and select **Policy suggestions** as an operator. **Needs review** shows would-deny checks first. **Observed activity** lists commands, files and destinations already observed. Each candidate links to a signed event. A protected file stays protected until an operator explicitly changes its policy. Enforced denials are excluded from candidate generation.
+
+Choose **Same workload** when related receipts are available to review up to eight collector-attributed runs in the seven days ending with the selected receipt. Guardrail matches signed systemd or Kubernetes workload bindings, monitored UIDs, or discovered executable identities on the same collector. Counts distinguish repeated events from separate runs and surface incomplete capture.
+
+For a would-deny destination, choose **Draft network rule**, select the target profile and workload, and confirm TCP or UDP. The console previews the exact address and port against the current revision. When an existing destination and service list cannot represent the new pair without widening access, review that rule in Policies. Publish the reviewed revision explicitly.
+
+You can also select individual entries and download a review draft. It contains no file contents or application payloads. Command and file entries remain review artifacts.
+
 ### Start a single-server workload without an SDK
 
 Use the [managed systemd setup](#managed-linux-deployment). Replace `demo-agent` with an existing service account and add that account's UID to `registration.json`. Run `sudo systemctl edit agent-guardrail-workload@demo-agent.service` and replace its `ExecStart` with the launcher. Use an absolute command path and authorize the requested destinations for the account.
