@@ -137,7 +137,9 @@ The override uses the discovery enrollment’s random identifier rather than the
 
 Open **Collectors → Workload profiles** on the target Linux collector. Choose a discovered agent, an exact systemd service unit, or an exact Kubernetes namespace and Pod name. Select a saved policy profile, set the assignment, then publish it. The console shows the revision the collector actually applied. Remove the assignment and publish again to restore the collector default.
 
-A discovered process assignment covers that enrollment and its descendants. Assign a systemd unit or Pod for a rule that persists across enrollments of the same selector. Use the [systemd launcher](#start-a-single-server-workload-without-an-sdk) or [Kubernetes OCI hook](#enroll-kubernetes-pods-without-an-application-sdk) to apply those profiles before workload code runs. Configure the cgroup roots and OpenSSL library on the collector profile. A single collector can publish up to 128 workload assignments, and workloads can share a policy profile.
+A discovered process assignment covers that enrollment and its descendants. Select **Keep policy across restarts** for a verified native executable to apply the profile on subsequent launches with the same executable path and binary fingerprint. This works across PID and Unix UID changes. For an administrator-managed installation, you can also select **Follow upgrades installed by the Linux administrator at this path**. Guardrail verifies the running inode against the host file and requires root ownership and no group or world write access on the file and each path component. Only that opt-in lets administrator-installed replacement binaries inherit the assignment. A move requires a new approval. Interpreter-based launches can receive a profile for their current enrollment.
+
+In **Workloads**, compare the desired profile with the collector-reported applied revision and last check-in. Automatic enforcement begins after discovery. Use the [systemd launcher](#start-a-single-server-workload-without-an-sdk) for enforcement before the first application action. For Kubernetes, use [controller assignments](#assign-a-profile-to-a-kubernetes-controller). Configure the cgroup roots and OpenSSL library on the collector profile. A single collector can hold up to 128 workload assignments, and workloads can share a policy profile.
 
 ### Automatically discover AI agent process trees
 
@@ -342,6 +344,27 @@ kubectl label namespace guardrail-lab agent-guardrail.io/enrollment=enabled
 ```
 
 Keep namespace and node enrollment labels under administrator control, and keep host socket mounts, host privileges, and cgroup delegation out of enrolled workloads. A failed OCI enrollment blocks container startup. If the collector or node fails abruptly, confirm recovery and recreate affected Pods to reestablish coverage. Verify these paths on the target cluster before relying on rollout or recovery. [containerd CRI configuration](https://containerd.io/docs/2.4/cri/config/) · [OCI hook lifecycle](https://github.com/opencontainers/runtime-spec/blob/main/config.md#posix-platform-hooks)
+
+### Assign a profile to a Kubernetes controller
+
+1. Set up the Guardrail RuntimeClass and OCI enrollment on the nodes that run these workloads. Use a dedicated default collector profile for this cluster. Register its node collectors against that profile.
+2. Give the collectors a Kubernetes identity with [get-only access to the required resources](deploy/kubernetes/controller-identity-rbac.yaml). Bind the ClusterRole with a namespace RoleBinding in each enrolled namespace. Use a rotating service-account token and make its file and the API CA available to the collector. Set these values in the collector service:
+
+   ```ini
+   Environment=GUARDRAIL_KUBE_API=https://kubernetes.example.internal:6443
+   Environment=GUARDRAIL_KUBE_CA=/etc/agent-guardrail/kube/ca.crt
+   Environment=GUARDRAIL_KUBE_TOKEN_FILE=/etc/agent-guardrail/kube/token
+   ```
+
+3. In **Collectors → Workload profiles**, select **Kubernetes Deployment** or **Kubernetes StatefulSet**. Enter its namespace and metadata UID, and choose a policy. To publish the same assignment to existing and future collectors in the cluster, select **Apply on every Kubernetes collector using** the cluster's dedicated default profile.
+
+   ```sh
+   kubectl -n agents get deployment codex -o jsonpath='{.metadata.uid}{"\n"}'
+   ```
+
+4. Publish the assignment and check collector acknowledgements. **Reported Pods** shows the applied profile and revision reported by the selected node. Pods that were already enrolled before Kubernetes API identity was enabled need recreation so the hook can resolve their owner.
+
+Before acknowledging a container, Guardrail matches the OCI Pod UID to the process cgroup and verifies the live Pod and controller UIDs through the Kubernetes API. For a Deployment, it follows the Pod to its ReplicaSet and then to the Deployment. Explicit Pod assignments take precedence. With API verification configured, a failed lookup blocks OCI enrollment. Keep Pod and controller writes restricted to trusted principals in enrolled namespaces. Kubernetes owner references are metadata that authorized writers can change. Deleting and recreating a controller creates a new UID that needs a new assignment. [Kubernetes owners and dependents](https://kubernetes.io/docs/concepts/overview/working-with-objects/owners-dependents/) · [Kubernetes service accounts](https://kubernetes.io/docs/concepts/security/service-accounts/)
 
 ### Check both enrollment paths on Linux
 
