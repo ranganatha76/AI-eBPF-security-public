@@ -213,7 +213,9 @@ Start that instance with `sudo systemctl start agent-guardrail-workload@demo-age
 
 ### Preview policy impact with Monitor mode
 
-Open a profile in **Policies** and choose **Monitor** for **File protection**, **Network egress**, **Sensitive data egress**, or **Accelerator access**. **Monitor all enabled enforcement features** previews the enabled rules across all four. Review and publish the revision, then wait for the collector to report it applied. A collector uses the configured mode for that profile, including a profile assigned to a single workload.
+Open a profile in **Policies** and choose **Monitor** for **File protection**, **Network egress**, or **Sensitive data egress**. **Monitor all enabled enforcement features** previews the enabled rules across these controls and any configured accelerator rules. The **GPU policies** tab is disabled. Review and publish the revision, then wait for the collector to report it applied. A collector uses the configured mode for that profile, including a profile assigned to a single workload.
+
+In a workload's **Protection** view, **TLS audit** and **Runtime findings** use **Monitor** to record observations or **Off** to pause them. Use the separate **Publish signed receipts** switch to control receipt creation.
 
 Open a workload’s **Activity** tab or choose **Incidents → Live monitor impact** for the fleet. A published profile also has a **Review live impact** link. The console groups the last 15 minutes of would-deny decisions by collector, workload enrollment, applied profile revision, and rule. Filter by feature, collector, or profile and review which rules would disrupt the workload before you publish **Enforce**. A managed Linux collector reports the counts while a workload is running. The stream carries no file paths, destinations, or payloads. Counts reflect the events the collector captures and aggregates.
 
