@@ -135,7 +135,7 @@ The override uses the discovery enrollment’s random identifier rather than the
 
 ### Assign a full policy profile to a workload
 
-Open **Collectors → Workload profiles** on the target Linux collector. Choose a discovered agent, an exact systemd service unit, or an exact Kubernetes namespace and Pod name. Select a saved policy profile, set the assignment, then publish it. The console shows the revision the collector actually applied. Remove the assignment and publish again to restore the collector default.
+Open **Workloads → Assign profile** for a reported workload. To configure selectors before a workload is reported, use **Deployments → Workload assignments** on the target collector. Choose a discovered agent, an exact systemd service unit, or an exact Kubernetes namespace and Pod name. Select a saved policy profile, set the assignment, then publish it. The console shows the revision the collector actually applied. Remove the assignment and publish again to restore the collector default.
 
 A discovered process assignment covers that enrollment and its descendants. Select **Keep policy across restarts** for a verified native executable to apply the profile on subsequent launches with the same executable path and binary fingerprint. This works across PID and Unix UID changes. For an administrator-managed installation, you can also select **Follow upgrades installed by the Linux administrator at this path**. Guardrail verifies the running inode against the host file and requires root ownership and no group or world write access on the file and each path component. Only that opt-in lets administrator-installed replacement binaries inherit the assignment. A move requires a new approval. Interpreter-based launches can receive a profile for their current enrollment.
 
@@ -215,7 +215,7 @@ Start that instance with `sudo systemctl start agent-guardrail-workload@demo-age
 
 Open a profile in **Policies** and choose **Monitor** for **File protection**, **Network egress**, **Sensitive data egress**, or **Accelerator access**. **Monitor all enabled enforcement features** previews the enabled rules across all four. Review and publish the revision, then wait for the collector to report it applied. A collector uses the configured mode for that profile, including a profile assigned to a single workload.
 
-Open **Monitor impact** or use **Review live impact** from the published profile. The console groups the last 15 minutes of would-deny decisions by collector, workload enrollment, applied profile revision, and rule. Filter by feature, collector, or profile and review which rules would disrupt the workload before you publish **Enforce**. A managed Linux collector reports the counts while a workload is running. The stream carries no file paths, destinations, or payloads. Counts reflect the events the collector captures and aggregates.
+Open a workload’s **Activity** tab or choose **Incidents → Live monitor impact** for the fleet. A published profile also has a **Review live impact** link. The console groups the last 15 minutes of would-deny decisions by collector, workload enrollment, applied profile revision, and rule. Filter by feature, collector, or profile and review which rules would disrupt the workload before you publish **Enforce**. A managed Linux collector reports the counts while a workload is running. The stream carries no file paths, destinations, or payloads. Counts reflect the events the collector captures and aggregates.
 
 Open **Incident Explorer → Monitor evidence** for verified receipts with would-deny events. The default **Incidents** view shows receipts with recorded blocks or runtime findings. Within a receipt, **Review monitor impact** filters the signed timeline. Download the original receipt to inspect recorded event details. Signed evidence requires receipt capture and upload or import.
 
@@ -273,7 +273,7 @@ The chart uses a projected service-account token with get-only permissions to re
 
 #### Target a profile by namespace and Pod labels
 
-Open **Collectors → Workload profiles → Kubernetes labels**. Enter one or both selectors as comma-separated `key=value` pairs, select a profile, and publish. For example, `team=agents` under namespace labels and `app=codex` under Pod labels match Codex Pods in the selected namespaces. The selectors are ANDed when both are present. To target all prepared nodes in the cluster, share the assignment with collectors using that group's dedicated default profile.
+Open **Deployments → Workload assignments → Kubernetes labels**. Enter one or both selectors as comma-separated `key=value` pairs, select a profile, and publish. For example, `team=agents` under namespace labels and `app=codex` under Pod labels match Codex Pods in the selected namespaces. The selectors are ANDed when both are present. To target all prepared nodes in the cluster, share the assignment with collectors using that group's dedicated default profile.
 
 The collector reads labels from the Kubernetes API during OCI enrollment. Exact Pod assignments take precedence over controller bindings, followed by label assignments. The label assignment with the most matching terms wins. Ties use the canonical selector text in ascending order. Profile edits can update enrolled Pods using their verified enrollment labels. Recreate Pods to pick up changed labels or to enroll Pods that started before label targeting was enabled. If Kubernetes identity verification fails, the hook halts container startup.
 
@@ -400,7 +400,7 @@ Keep namespace and node enrollment labels under administrator control, and keep 
    Environment=GUARDRAIL_KUBE_TOKEN_FILE=/etc/agent-guardrail/kube/token
    ```
 
-3. In **Collectors → Workload profiles**, select **Kubernetes Deployment** or **Kubernetes StatefulSet**. Enter its namespace and metadata UID, and choose a policy. To publish the same assignment to existing and future collectors in the cluster, select **Apply on every Kubernetes collector using** the cluster's dedicated default profile.
+3. In **Deployments → Workload assignments**, select **Kubernetes Deployment** or **Kubernetes StatefulSet**. Enter its namespace and metadata UID, and choose a policy. To publish the same assignment to existing and future collectors in the cluster, select **Apply on every Kubernetes collector using** the cluster's dedicated default profile.
 
    ```sh
    kubectl -n agents get deployment codex -o jsonpath='{.metadata.uid}{"\n"}'
