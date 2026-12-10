@@ -133,6 +133,12 @@ In **Workloads → Discovered agents**, choose **Manage policy** next to the age
 
 The override uses the discovery enrollment’s random identifier rather than the PID. A new discovery enrollment, including after collector restart, starts with the UID policy. To keep a rule across workload restarts, use a managed service or Pod binding. Use **Policies → Network egress → Running-process overrides** to remove entries for ended enrollments.
 
+### Assign a full policy profile to a workload
+
+Open **Collectors → Workload profiles** on the target Linux collector. Choose a discovered agent, an exact systemd service unit, or an exact Kubernetes namespace and Pod name. Select a saved policy profile, set the assignment, then publish it. The console shows the revision the collector actually applied. Remove the assignment and publish again to restore the collector default.
+
+A discovered process assignment covers that enrollment and its descendants. Assign a systemd unit or Pod for a rule that persists across enrollments of the same selector. Use the [systemd launcher](#start-a-single-server-workload-without-an-sdk) or [Kubernetes OCI hook](#enroll-kubernetes-pods-without-an-application-sdk) to apply those profiles before workload code runs. Configure the cgroup roots and OpenSSL library on the collector profile. A single collector can publish up to 128 workload assignments, and workloads can share a policy profile.
+
 ### Automatically discover AI agent process trees
 
 Open **Workloads → Enrollment settings**, select the assigned profile, and open **AI discovery**. Turn on **Automatically discover AI agents**, then choose **Review changes → Publish revision**. The Linux collector scans for supported executable names and vendor launchers. Existing agents and their descendants become eligible for policy as the collector discovers them. The Linux fork hook tracks subsequent children and grandchildren. Open **Workloads → Discovered agents** for each reported root’s name, PID, collector, and applied policy revision. Very short-lived processes may exit before the first scan.

@@ -147,7 +147,7 @@ The API accepts the saved base revision as an optimistic lock. A stale edit retu
 
 ### Live policy rollout
 
-The operator registers a collector against one profile. PostgreSQL stores its generated ID, token digest, assignment, and latest status. The plaintext token is shown when it is created. The Linux host stores it with the endpoint and ID in a root-owned JSON file with mode `0600` and starts in root mode using `-collector-config`. Each collector uses its own credential even when several collectors share a profile. Use reachable HTTPS between separate hosts. An HTTP loopback endpoint is available for local development. [Credential handling](controlplane/collectors.go) · [Collector config and polling](internal/deployment/poll.go)
+The operator registers a collector against its default profile. PostgreSQL stores its generated ID, token digest, assignments, and latest status. The plaintext token is shown when it is created. The Linux host stores it with the endpoint and ID in a root-owned JSON file with mode `0600` and starts in root mode using `-collector-config`. Each collector uses its own credential even when several collectors share a profile. Use reachable HTTPS between separate hosts. An HTTP loopback endpoint is available for local development. [Credential handling](controlplane/collectors.go) · [Collector config and polling](internal/deployment/poll.go)
 
 ```mermaid
 sequenceDiagram
@@ -184,6 +184,31 @@ sequenceDiagram
 The initial fetch loads the policy before attaching hooks. The poller uses a staggered initial check-in and approximately 30-second jittered polls. The ETag identifies the profile revision and the collector’s UID revision. A 304 leaves both selections in effect, and the collector still reports both active revisions. A rejected update leaves the last applied policy in effect and can be retried at a later poll. The UI considers a collector online when it has reported status in the last two minutes. The active revisions and apply error show the deployment result. A record with active profile revision 0 has yet to report an applied profile. [Collector status API](controlplane/collectors.go) · [Revision apply](internal/daemon/deployment_linux.go)
 
 The deployment path uses map-in-map snapshots for automatic UID membership, explicit egress grants, file and sensitivity rules, and accelerator policy. File and egress enforcement flags travel with the sensitivity snapshot. TLS audit updates stage probe links before switching the active slot. Accelerator probes are scoped to a generation so stale observations cannot trigger a response under a newer policy. Signed receipt capture and Runtime findings processing use live recorder settings. Paused rules stay in the profile, and enabling the layer republishes its configured behavior. [Layer effects](DESIGN.md#live-rollout-and-feature-switches) · [UID maps](internal/kernel/policy_linux.go) · [Audit slots](internal/kernel/audit_linux.go) · [Accelerator staging](internal/kernel/gpu_update_linux.go)
+
+#### Per-workload profiles
+
+A collector stores one slot per active named profile revision. Workloads sharing that revision share its rules and applicable probe links. A rollout stages replacement slots, verifies enrollment identities again, and publishes the routing map in one step. Slot epochs keep in-flight lookups from reading replacement rules after a numeric slot is reused. Kernel policy selection falls back to the collector default when a workload has no assignment. [Workload rollout](internal/daemon/workload_rollout_linux.go) · [Slot publication](internal/kernel/sensitivity_linux.go)
+
+```mermaid
+sequenceDiagram
+  actor O as Operator
+  participant A as Control plane
+  participant C as Linux collector
+  participant K as Linux maps
+  participant W as Launcher or OCI hook
+  O->>A: Publish an assignment revision
+  C->>A: Fetch desired selectors and named profile digests
+  C->>A: Fetch and verify changed profile bytes
+  C->>K: Stage rules in unused slots
+  C->>K: Replace routes for verified running workloads
+  W->>C: Enroll before workload execution
+  C->>C: Verify cgroup and select the staged profile
+  C->>K: Install the workload route and enrollment
+  C-->>W: Acknowledge protection
+  C->>A: Report applied profile and revision
+```
+
+Assignment publication and collector acknowledgement use separate revisions. The console shows pending assignments alongside the last reported profile. Signed receipts include the scoped revision at enrollment and record subsequent profile changes. [Assignment API](controlplane/workload_profile_candidates.go) · [Admission](internal/registration/workload_policy_linux.go) · [Signed profile metadata](internal/receipt/workload_capture.go)
 
 ### Enroll the workload before it runs tools
 
