@@ -235,6 +235,30 @@ The launcher authenticates the root-bound registration socket, waits for the dae
 
 The included integration targets **Linux nodes running rootful containerd 2.x, runc, the systemd cgroup driver, and a unified cgroup v2 hierarchy**. The OCI hook runs in the host runtime context during `createRuntime`, while container init waits. It grants the worker access to that container's `cgroup.kill` file and waits for policy acknowledgment before runc can continue. The SDK and launcher modes remain available.
 
+#### Deploy collectors with Helm
+
+1. Prepare containerd 2.x nodes with the Guardrail `createRuntime` hook and label only those nodes `agent-guardrail.io/runtime=enabled`. Follow the kernel and containerd steps below. The chart installs the collector DaemonSet and RuntimeClass. It leaves the node's runtime configuration under your control.
+2. Register each node in Guardrail with a distinct collector credential and a common, dedicated default profile for that cluster. Save the credential on that node at `/etc/agent-guardrail/collector.json` as root with mode `0600`. The profile must set `kubernetes_cgroup_root` and `kubernetes_policy_uid`; its cgroup root must match the host OCI hook. Prepare root-owned directories at `/run/agent-guardrail` and `/var/lib/agent-guardrail`. Run either the Helm collector or the host collector service on a node. The DaemonSet needs host PID and cgroup access, so use a dedicated privileged namespace with restricted administrator access.
+3. Set `GUARDRAIL_IMAGE_DIGEST` to the verified SHA-256 digest of an approved image built from this source, then install the chart.
+
+   ```sh
+   helm upgrade --install guardrail deploy/helm/guardrail \
+     --namespace guardrail-system --create-namespace \
+     --set-string image.digest="$GUARDRAIL_IMAGE_DIGEST"
+   ```
+
+4. Set `runtimeClassName: guardrail` on managed Pod templates. For automatic RuntimeClass selection, install Kyverno, enable `admission.kyverno.enabled` in the chart, and set both `admission.namespaceSelector` and `admission.podSelector`. Both selectors must match. The admission policy requires the Guardrail RuntimeClass on selected Pods and excludes the collector namespace. Recreate existing Pods to enroll them. Only trusted principals should control targeting labels and Pod specifications in enrolled namespaces.
+
+The chart uses a projected service-account token with get-only permissions to read verified Pod identity, controller ownership, and namespace labels. [Kubernetes RuntimeClass](https://kubernetes.io/docs/concepts/containers/runtime-class/) · [Kyverno mutation](https://kyverno.io/policies/psp-migration/add-runtimeclassname/add-runtimeclassname/)
+
+#### Target a profile by namespace and Pod labels
+
+Open **Collectors → Workload profiles → Kubernetes labels**. Enter one or both selectors as comma-separated `key=value` pairs, select a profile, and publish. For example, `team=agents` under namespace labels and `app=codex` under Pod labels match Codex Pods in the selected namespaces. The selectors are ANDed when both are present. To target all prepared nodes in the cluster, share the assignment with collectors using that group's dedicated default profile.
+
+The collector reads labels from the Kubernetes API during OCI enrollment. Exact Pod assignments take precedence over controller bindings, followed by label assignments. The label assignment with the most matching terms wins. Ties use the canonical selector text in ascending order. Profile edits can update enrolled Pods using their verified enrollment labels. Recreate Pods to pick up changed labels or to enroll Pods that started before label targeting was enabled. If Kubernetes identity verification fails, the hook halts container startup.
+
+Open **Per-node rollout** to see each node's desired and acknowledged assignment revisions and any failure. **Reported Pods** shows the applied profile revision for workloads reported by the selected collector. Wait for the collector to acknowledge the publication before starting Pods that need the new revision.
+
 #### Prepare each Kubernetes node
 
 1. **Check the node.** Verify that the Linux kernel exposes BTF and lists `bpf` among the enabled LSMs. The runtime hook and collector need the node's unified cgroup hierarchy. On the node, confirm the runtime version and the cgroup filesystem.
