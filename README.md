@@ -87,6 +87,24 @@ The collector validates each process during its next check-in and reports its na
 
 The collector applies the assigned profile to the selected root and its existing and new descendants. Displayed entries identify only the root. The enrollment ends when the root exits, and a reused PID or restarted collector requires a new enrollment request. This is a temporary collector action and does not create a saved policy revision. The process owner's UID selects the egress principal. When enabled, network egress enforcement blocks covered non-loopback egress if the profile supplies no matching grant.
 
+### Make a workload directory read-only
+
+Open **Policies → File protection → Add rule**, enter an existing absolute Linux path, and select the operations to block. New rules block **Write**, **Create**, **Delete**, **Rename**, and **Link** by default. **Read** stays allowed wherever Linux permissions and other rules allow it. Use **Monitor** to review would-deny operations, then publish **Enforce** and check the collector’s applied revision.
+
+```json
+{
+  "paths": [{
+    "path": "/srv/app/reference-data",
+    "deny_operations": ["write", "create", "delete", "rename", "link"]
+  }]
+}
+```
+
+- **Read** covers readable opens, descriptor reads, and file-backed mappings. **Write** covers writable opens, descriptor writes, truncation, attribute changes, and writable shared mappings.
+- **Create** covers files, directories, and special nodes. **Delete** covers unlink and directory removal. **Rename** checks both sides of a move, and replacement of an existing destination also checks Delete. **Link** checks the source and destination of a hard link and the destination of a symbolic link.
+- Exact file rules follow the pinned inode across aliases. Directory rules follow the dentry ancestor chain within a mount. A separate mount or a hard-link alias outside the protected tree needs its own rule or an exact file rule. With operation rules on a directory, paths deeper than the 32-entry ancestor walk are conservatively denied. Existing memory mappings may retain permissions granted before the policy took effect.
+- Existing `deny_access: true` rules keep their original behavior. Use one rule format per path entry. Sensitive data labels may share the same entry. Keep the Linux workload enrolled and upgrade collectors before publishing operation-specific rules.
+
 ### Verify HTTPS hostnames with the egress gateway
 
 Network egress resolves hostname entries to IP addresses. To authorize one HTTPS hostname when several share the same IP and port, send the workload’s API requests through a dedicated Guardrail egress gateway. The gateway accepts HTTPS requests from the configured workload certificate identity and forwards them to one HTTPS origin, verifying that origin’s certificate.
