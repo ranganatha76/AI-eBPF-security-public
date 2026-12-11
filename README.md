@@ -123,9 +123,19 @@ Replace the example destinations with the addresses or hostnames approved for ea
 
 The signed receipt shows the selected binding under **Policy & coverage**. File protection and the other feature settings continue to come from the collector’s assigned profile.
 
+### Safer policy rollout
+
+In **Policies**, edit an existing profile and select **Review changes**. The preview lists affected collectors and the workloads they currently report. Select up to 32 online collectors and choose **Deploy canary**. The revision applies to that profile on the selected collectors, including workloads that use it through an assignment. A standard **Publish revision** deploys immediately to all assigned collectors.
+
+The **Policy rollout** panel shows applied, waiting, failed, and offline collectors. Review the signed receipt block count and recent Monitor mode would-deny count for the canary revision. Promotion requires acknowledgments from all selected collectors. **Promote to all collectors** then releases the revision to all assigned collectors, including those that connect later.
+
+**Roll back** publishes the previous policy bytes as a new revision. During a canary, only selected collectors receive the rollback. After promotion, the rollback becomes the released revision for all affected collectors. Offline collectors receive their desired revision on their next successful check-in.
+
 ### Temporary scoped exceptions
 
 Open **Workloads**, select a covered workload, and open **Exceptions**. For a manually enrolled process, use **Enroll workload → Enroll by PID → Exceptions** on its enrollment row. Choose the policy control, enter the exact target, and record a reason and duration between 1 and 1,440 minutes. The collector must report the workload as covered before creation. A grant can be revoked from the same view. Open **Settings → Collectors → Scoped exceptions** to review current and recent grants, including ones from ended workloads.
+
+An operator submits an exception request. The console administrator configures `GUARDRAIL_APPROVER_NAME` and a distinct `GUARDRAIL_APPROVER_TOKEN` of at least 32 characters on the control plane. The approver signs in with that token, opens **Settings → Collectors → Scoped exceptions**, and selects **Approve exception**. Requests await review for up to 24 hours. The grant duration starts at approval, and history shows the configured approver name and approval time. Previously installed grants keep their existing expiry.
 
 | Control | Grant target |
 | --- | --- |
