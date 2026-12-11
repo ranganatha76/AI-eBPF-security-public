@@ -123,6 +123,22 @@ Replace the example destinations with the addresses or hostnames approved for ea
 
 The signed receipt shows the selected binding under **Policy & coverage**. File protection and the other feature settings continue to come from the collector’s assigned profile.
 
+### Temporary scoped exceptions
+
+Open **Workloads**, select a covered workload, and open **Exceptions**. For a manually enrolled process, use **Enroll workload → Enroll by PID → Exceptions** on its enrollment row. Choose the policy control, enter the exact target, and record a reason and duration between 1 and 1,440 minutes. The collector must report the workload as covered before creation. A grant can be revoked from the same view. Open **Settings → Collectors → Scoped exceptions** to review current and recent grants, including ones from ended workloads.
+
+| Control | Grant target |
+| --- | --- |
+| File protection | One existing, host-visible regular file and read, write, or both |
+| Network egress | One IPv4 or IPv6 address, TCP or UDP, and one destination port |
+| Sensitive data egress | The same exact network tuple plus the sensitivity labels the destination may receive |
+
+Process grants use the collector’s enrollment ID and cover its descendants. A new discovery or PID enrollment has a new identity. Managed grants follow the exact systemd unit or Kubernetes namespace and Pod name on the selected collector until expiry. For container files, use the collector-visible path to the same inode. File grants follow the selected inode, including hard-link aliases, and Linux permissions still apply. Use a new file grant when a path is replaced or the collector restarts. Built-in private keys and file-backed memory mappings remain protected.
+
+**Installed** means the collector confirmed the overlay. A grant only changes a denial from its selected enforcement control. For example, the destination must pass network egress and sensitive data egress independently. Monitor mode continues to show would-deny activity. Exception use is recorded as an allowed decision in signed receipts when the workload has recording enabled.
+
+The kernel compares the deadline with Linux boot time on each covered operation. Expiry works while the control plane is unreachable. Early revocation takes effect at the collector’s next successful poll, and the UI shows it as pending until acknowledged. File I/O, descriptor truncation, and socket sends are rechecked after expiry even when the descriptor or connection was open. TLS audit, signed receipts, and runtime findings are observational controls. GPU policies are outside this workflow.
+
 ### Set up your first monitored workload
 
 Open **Workloads → Setup guide** to choose a profile, connect a Linux collector, and discover or enroll a workload. The guide links to the collector’s rollout status and signed evidence. A collector-reported revision confirms the policy applied. A verified receipt records what happened during a completed workload session.
