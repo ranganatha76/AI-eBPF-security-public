@@ -785,6 +785,12 @@ Operators author versioned profiles in the console. **Workloads → Enrollment s
 
 <a name="live-rollout-and-layer-switches"></a>
 
+### Git-managed policy
+
+The control plane accepts CI submissions for configured profile names. The CI credential is separate from the operator credential and grants staging access. An operator reviews the compiled configuration and Git provenance, then uses the regular canary, promotion, and rollback controls. After publication, the profile uses the same revision delivery and collector acknowledgment protocol as console-authored profiles.
+
+Named imports apply shared allows to specified existing enrollment selectors and compile protected paths and destination denies into the profile. The control plane refreshes external deny lists over HTTPS, retains a last valid snapshot, and re-evaluates the staged candidate against that snapshot. Publication verifies the candidate fingerprint again under the same profile lock as other rollout operations. Published revisions keep the Git commit, list digests, and sources of explicit denies.
+
 ### Live rollout and feature switches
 
 Register each collector once with a credential tied to one saved profile. Several collectors can share a profile, and each registration has a separate UID list. The collector requests its assigned profile and UID list at startup and polls about every 30 seconds. The ETag changes when either revision changes. The collector verifies the profile hash and stages host-specific rules before publishing. It reports both applied revisions. A failed update leaves the previous policy active. A collector needs its first successful fetch to start in console-managed mode. Once running, it keeps the last applied policy through control-plane outages.

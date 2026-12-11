@@ -131,6 +131,63 @@ The **Policy rollout** panel shows applied, waiting, failed, and offline collect
 
 **Roll back** publishes the previous policy bytes as a new revision. During a canary, only selected collectors receive the rollback. After promotion, the rollback becomes the released revision for all affected collectors. Offline collectors receive their desired revision on their next successful check-in.
 
+### Policy as code
+
+Keep Guardrail profiles and shared rules in your organization’s Git repository. CI submits the policy at a merged commit. An operator reviews the compiled diff and publishes it using the existing rollout controls. Linux collectors pull the resulting revision and report what they applied.
+
+```mermaid
+flowchart LR
+    Git["Organization Git repository"] -->|"Merged policy commit"| CI["CI runner"]
+    CI -->|"Validate and stage over HTTPS"| API["Guardrail API"]
+    UI["Operator in Policies"] -->|"Review, deploy canary, promote or roll back"| API
+    Feed["Configured HTTPS deny lists"] -->|"Periodic validated snapshots"| API
+    Linux["Linux collectors"] -->|"Pull desired revision and report status"| API
+```
+
+Set these environment variables on the control plane, or in the Compose environment. Give the CI secret to the protected-branch job.
+
+| Variable | Value |
+| --- | --- |
+| `GUARDRAIL_POLICY_CI_TOKEN` | Dedicated secret of at least 32 characters, distinct from all console tokens |
+| `GUARDRAIL_POLICY_REPOSITORY` | Git repository identity such as `acme/security-policies` |
+| `GUARDRAIL_POLICY_PROFILES` | Comma-separated names that this CI token may submit |
+| `GUARDRAIL_POLICY_FEEDS` | Optional JSON object of named public HTTPS endpoints, for example `{"restricted-egress":"https://feeds.example.com/denies.json"}` |
+| `GUARDRAIL_POLICY_FEED_INTERVAL` | Refresh interval. Defaults to `5m` and accepts `1m` through `24h`. |
+
+Start with [the example policy document](deploy/console/policy-source.example.json). The `profile` object uses the normal profile format and supports every profile control. Put shared named rules in a committed JSON file and bundle it as `rulesets` in each profile document that uses it. The compiler processes only the rule sets named in `imports`. A rule set may contain `allow_destinations`, `deny_destinations`, `deny_feeds`, and `protected_paths`. Allow entries must opt in through `allow_for`, targeting an existing `uid:501`, `systemd:unit.service`, `kubernetes:namespace/pod`, or `process:<instance-id>` registration rule. They keep that rule’s service restrictions. Protected paths and explicit denies apply across workloads using the compiled profile.
+
+Define each external list as a JSON array of up to 1,024 IPv4 or IPv6 addresses and canonical CIDRs. Reference its configured name in `deny_feeds`. Guardrail validates the entire list, keeps the last valid snapshot if a fetch fails, and makes changed content available as a new candidate. Feed refreshes require operator review before they reach collectors. Allow a configured feed to complete its first refresh before submitting a policy that uses it.
+
+Use a CI job with `git`, `jq`, and `curl`. Set `GUARDRAIL_URL` to the HTTPS console origin, `GUARDRAIL_PROFILE` to an allowed name, and `POLICY_FILE` to the committed path. Serialize submissions per profile and verify the checked-out commit is still the protected branch tip before staging it.
+
+```sh
+set -eu
+: "${GUARDRAIL_URL:?}" "${GUARDRAIL_PROFILE:?}" "${GUARDRAIL_POLICY_CI_TOKEN:?}" "${POLICY_FILE:?}"
+case "$GUARDRAIL_URL" in https://*) ;; *) exit 1 ;; esac
+endpoint="${GUARDRAIL_URL%/}/api/policy-code/$GUARDRAIL_PROFILE"
+commit=$(git rev-parse HEAD)
+head=$(printf 'Authorization: Bearer %s\n' "$GUARDRAIL_POLICY_CI_TOKEN" |
+  curl --proto '=https' -fsS --header @- "$endpoint/head")
+source_file=$(mktemp)
+submission=$(mktemp)
+trap 'rm -f "$source_file" "$submission"' EXIT
+git show "$commit:$POLICY_FILE" > "$source_file"
+jq -n --arg commit "$commit" --argjson head "$head" --slurpfile document "$source_file" '
+  if ($document | length) == 1 then
+    {commit: $commit, previous_commit: $head.commit, base_revision: $head.revision, document: $document[0]}
+  else error("expected one policy document") end
+' > "$submission"
+printf 'Authorization: Bearer %s\n' "$GUARDRAIL_POLICY_CI_TOKEN" |
+  curl --proto '=https' -fsS --header @- --header 'Content-Type: application/json' \
+    --request PUT --data-binary "@$submission" "$endpoint/source"
+```
+
+Append `?validate=true` to the submission URL for a validation-only job. The token can read the profile head and submit or validate candidates for its permitted names. A conflict means the base revision or staged commit changed. Read the current head and rerun CI against the protected branch tip.
+
+In the console, open **Policies → Policy as code → Review Git candidate**. Inspect the diff and use **Explain a destination IP** to see which prefix matches and its source. Start with a canary when the profile is assigned to collectors. A new or unassigned profile can be published directly. After publishing a Git candidate, revise the profile through Git. Rollback remains available in **Policy rollout** and restores the previous policy and provenance. Resubmit from CI against the rollback revision to resume Git publishing.
+
+An explicit destination deny wins over network allowlists and scoped network grants. Overlapping denies use the longest matching prefix for explanation, with the other matches shown below it. Network **Monitor** records the match as a would-deny, **Enforce** blocks it, and **Off** turns off network egress decisions. Sensitive-data rules evaluate independently. Deploy updated collectors before publishing a profile that uses explicit destination denies.
+
 ### Temporary scoped exceptions
 
 Open **Workloads**, select a covered workload, and open **Exceptions**. For a manually enrolled process, use **Enroll workload → Enroll by PID → Exceptions** on its enrollment row. Choose the policy control, enter the exact target, and record a reason and duration between 1 and 1,440 minutes. The collector must report the workload as covered before creation. A grant can be revoked from the same view. Open **Settings → Collectors → Scoped exceptions** to review current and recent grants, including ones from ended workloads.

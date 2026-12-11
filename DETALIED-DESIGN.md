@@ -145,6 +145,36 @@ The console stores named profiles as immutable revisions. **Workloads → Enroll
 
 The API accepts the saved base revision as an optimistic lock. A stale edit returns HTTP 409. For a console-managed rollback, submit the desired earlier policy contents as a new revision. For a local-file rollback, deploy an earlier export and restart the collector through its host deployment process. [Policy API](controlplane/policies.go) · [Host file loader](internal/policy/root_file_linux.go)
 
+### Policy as code submission and review
+
+CI sends an exact Git commit, the previous staged commit, the current policy base revision, and a JSON document. The authorized repository identity comes from control-plane configuration. The API validates the document and stages it in PostgreSQL. Collectors continue polling the published profile through the normal delivery API.
+
+```mermaid
+sequenceDiagram
+  participant G as Git and CI
+  participant A as Guardrail API
+  participant F as Configured HTTPS list
+  participant D as PostgreSQL
+  actor O as Operator
+  participant L as Linux collector
+  A->>F: Fetch and validate the list periodically
+  A->>D: Save valid snapshot and digest
+  G->>A: Read published base and staged commit
+  G->>A: Submit committed source for staging
+  A->>D: Check base and previous commit under the profile lock
+  O->>A: Open Git candidate review
+  A->>D: Read staged source and valid list snapshots
+  A-->>O: Compiled profile, diff inputs, and provenance
+  O->>A: Publish the reviewed fingerprint to selected canaries
+  A->>D: Recompile and verify fingerprint, then write revision
+  L->>A: Poll desired revision and report applied status
+  O->>A: Promote acknowledged revision or roll back
+```
+
+Each profile’s immutable revision keeps the repository, commit, feed digests, and explicit deny sources. If CI replaces the source or a feed changes between preview and publish, the candidate fingerprint changes and the publication returns HTTP 409. External list failures preserve the last valid snapshot. A weak or missing list cannot silently replace a validated list with an empty one.
+
+The collector compiles explicit denies into its profile-specific BPF prefix map. Network connect and send hooks evaluate the destination against that map before granting an allowlist match or a network exception. They report the explicit-deny rule on matching operations. The console can resolve the matching prefix and source from the relevant policy revision. [Git policy API](controlplane/policy_code.go) · [Git policy compiler](controlplane/policy_code_compile.go) · [External list refresh](controlplane/policy_code_feeds.go)
+
 ### Live policy rollout
 
 The operator registers a collector against its default profile. PostgreSQL stores its generated ID, token digest, assignments, and latest status. The plaintext token is shown when it is created. The Linux host stores it with the endpoint and ID in a root-owned JSON file with mode `0600` and starts in root mode using `-collector-config`. Each collector uses its own credential even when several collectors share a profile. Use reachable HTTPS between separate hosts. An HTTP loopback endpoint is available for local development. [Credential handling](controlplane/collectors.go) · [Collector config and polling](internal/deployment/poll.go)
