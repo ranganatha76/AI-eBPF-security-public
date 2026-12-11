@@ -87,6 +87,29 @@ The collector validates each process during its next check-in and reports its na
 
 The collector applies the assigned profile to the selected root and its existing and new descendants. Displayed entries identify only the root. The enrollment ends when the root exits, and a reused PID or restarted collector requires a new enrollment request. This is a temporary collector action and does not create a saved policy revision. The process owner's UID selects the egress principal. When enabled, network egress enforcement blocks covered non-loopback egress if the profile supplies no matching grant.
 
+### Verify HTTPS hostnames with the egress gateway
+
+Network egress resolves hostname entries to IP addresses. To authorize one HTTPS hostname when several share the same IP and port, send the workload’s API requests through a dedicated Guardrail egress gateway. The gateway accepts HTTPS requests from the configured workload certificate identity and forwards them to one HTTPS origin, verifying that origin’s certificate.
+
+1. Build the gateway with `go build -o guardrail-egress-gateway ./cmd/guardrail-egress-gateway`.
+2. On a private address distinct from the workload host’s loopback, start a gateway for the HTTPS API. Use a server certificate for the gateway DNS name and a trusted workload client certificate containing the configured URI SAN.
+
+   ```sh
+   ./guardrail-egress-gateway \
+     -listen 192.0.2.10:8443 \
+     -hostname codex-gateway.example.com \
+     -upstream https://api.example.com \
+     -cert /etc/guardrail/gateway.crt \
+     -key /etc/guardrail/gateway.key \
+     -client-ca /etc/guardrail/workload-ca.crt \
+     -client-identity spiffe://example.com/codex
+   ```
+
+3. Configure the workload’s HTTPS API base URL as `https://codex-gateway.example.com:8443`. Configure its HTTPS client to present its client certificate and trust the gateway certificate. For a smoke test, use `curl --cert workload.crt --key workload.key --cacert gateway-ca.crt https://codex-gateway.example.com:8443/`.
+4. In the workload’s **Network egress** rules, allow the gateway IP on **TCP 8443**. Set the policy to **Enforce** and confirm the collector applied it. Remove direct grants and exceptions for the upstream or other relays. If the workload needs DNS, grant its resolver only or supply a managed host entry for the gateway. A colocated workload can still reach loopback services, so isolate any that can relay traffic.
+
+The gateway is a separate HTTPS API endpoint for clients that support a custom base URL and mutual TLS. Deploy one gateway listener per workload identity and upstream origin. Gateway settings are startup flags. The console publishes the workload’s IP and port rules. The gateway uses the system CA store for the upstream unless `-upstream-ca` supplies a private CA bundle. It rejects generic proxy tunnels, upgrades, and upstream redirects.
+
 ### Bind network egress to a workload
 
 Under **Policies → Network egress → Workload egress bindings**, choose **Add rule**. Select the enrolled systemd unit or exact Kubernetes namespace and Pod name, then enter its allowed destinations and optional protocol and port restrictions. **Review changes → Publish revision** sends the saved profile to assigned collectors. Use **Advanced JSON** to import or edit the same rules in bulk. A binding sets the egress destinations and services for an enrolled workload even when another workload on the same collector runs as the same UID.
