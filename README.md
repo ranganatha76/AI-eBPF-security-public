@@ -188,6 +188,32 @@ In the console, open **Policies → Policy as code → Review Git candidate**. I
 
 An explicit destination deny wins over network allowlists and scoped network grants. Overlapping denies use the longest matching prefix for explanation, with the other matches shown below it. Network **Monitor** records the match as a would-deny, **Enforce** blocks it, and **Off** turns off network egress decisions. Sensitive-data rules evaluate independently. Deploy updated collectors before publishing a profile that uses explicit destination denies.
 
+### Executable allowlists
+
+Open **Policies → Executable allowlists** and enter Linux paths under **Allowed executables** or **Blocked executables**. Guardrail assigns the rule IDs. Choose what happens to **Unlisted executables**:
+
+- **Allow unless blocked** lets unlisted programs run.
+- **Block unless allowed** blocks unlisted programs. If the allowed list is empty, every covered exec is blocked in Enforce mode.
+- A block wins when the same executable matches both lists.
+
+Choose **Monitor** to see what would be blocked, **Enforce** to apply the decisions, or **Off** to pause checks and keep the saved rules.
+
+Git-managed profiles and JSON use these fields in the `sensitivity` section. Keep IDs unique across both lists. Older profiles with an allowlist and no explicit default continue to block unlisted executables.
+
+```json
+{
+  "executable_default": "deny",
+  "executable_allowlist": [{"id": 41, "path": "/usr/bin/git"}],
+  "executable_blocklist": [{"id": 42, "path": "/usr/bin/curl"}]
+}
+```
+
+The collector pins approved files by Linux identity. A blocked executable matches the current file and the name inside its pinned, root-managed parent directory, so hard-link aliases to the current file and replacements installed at that name are covered. A path with an existing trusted parent can be blocked before the file is installed. Use canonical, collector-visible paths without symlinks. For either list, parent directories must be root-owned and free of group or world write access. Allowed executables must also be root-owned regular files with the same write restrictions and without set-ID bits. A path-only approval can resolve to a new administrator-installed version when the collector next loads the rule. Rules containing a stored digest continue to require a match.
+
+Checks apply to exec attempts by enrolled workloads and their descendants. With the launcher, include the workload entry executable itself. For kernel-handled interpreter scripts, both the script and its interpreter must match. An approved interpreter may still run code inside its own process. Use separate policy controls for file access and network egress. In Kubernetes, the approved file identity must be visible from the collector and match the inode that the container actually executes.
+
+Use **Workloads → Protection → Executable allowlists** to look up rule IDs. In **Incidents → Evidence timeline**, filter for **Executable allowlists** to see a matching rule ID or the unmatched decision. **Monitor impact** groups recent would-deny checks for the feature. Build or upgrade the collector before publishing profiles with these rules.
+
 ### Temporary scoped exceptions
 
 Open **Workloads**, select a covered workload, and open **Exceptions**. For a manually enrolled process, use **Enroll workload → Enroll by PID → Exceptions** on its enrollment row. Choose the policy control, enter the exact target, and record a reason and duration between 1 and 1,440 minutes. The collector must report the workload as covered before creation. A grant can be revoked from the same view. Open **Settings → Collectors → Scoped exceptions** to review current and recent grants, including ones from ended workloads.

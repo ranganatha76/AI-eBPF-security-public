@@ -785,6 +785,12 @@ Operators author versioned profiles in the console. **Workloads → Enrollment s
 
 <a name="live-rollout-and-layer-switches"></a>
 
+### Executable allowlists
+
+An operator approves a Linux executable by path. The collector pins the root-managed file and installs its device, inode, and inode change timestamp in the profile’s eBPF snapshot. When it loads a path-based rule again, it resolves the current installation at that path. Existing digest-pinned rules retain content verification. An invalid installation or stored digest mismatch rejects the candidate on that collector.
+
+For a tracked process or descendant, the exec hook selects its active workload profile and checks the file opened by the kernel against the snapshot. A verified match permits the exec check and records the rule ID when signed capture is active. An explicit block wins over an allow. Without a matching rule, the profile decides whether an unlisted executable can run. Block rules include the pinned inode and the name inside its pinned parent directory, so replacements inside the existing directory remain covered. Monitor reports decisions that Enforce would deny. This hook mediates exec attempts, including kernel-selected interpreters. Code loaded inside an already-running interpreter uses other controls.
+
 ### Git-managed policy
 
 The control plane accepts CI submissions for configured profile names. The CI credential is separate from the operator credential and grants staging access. An operator reviews the compiled configuration and Git provenance, then uses the regular canary, promotion, and rollback controls. After publication, the profile uses the same revision delivery and collector acknowledgment protocol as console-authored profiles.
