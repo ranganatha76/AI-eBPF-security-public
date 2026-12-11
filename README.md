@@ -140,6 +140,33 @@ Network egress resolves hostname entries to IP addresses. To authorize one HTTPS
 
 The gateway is a separate HTTPS API endpoint for clients that support a custom base URL and mutual TLS. Deploy one gateway listener per workload identity and upstream origin. Gateway settings are startup flags. The console publishes the workload’s IP and port rules. The gateway uses the system CA store for the upstream unless `-upstream-ca` supplies a private CA bundle. It rejects generic proxy tunnels, upgrades, and upstream redirects.
 
+### Manage AI and MCP gateway access
+
+Open **Policies → AI & MCP Gateway** in the workload’s profile. Add the target names used by your gateway listeners and select what each target allows.
+
+| Target | Available controls |
+| --- | --- |
+| OpenAI-compatible model API | Exact provider target and model ID for Chat Completions or Responses |
+| HTTP MCP server | Exact server target and tool name in `tools/call` |
+| Jira Cloud | Search or read issues and create issues |
+| Confluence Cloud | Search, read, create, or edit pages |
+
+**Enforce** forwards only matching calls. **Monitor** forwards supported calls and records would-deny decisions for unmatched rules. **Off** closes gateway access for that profile and keeps the saved rules. Jira and Confluence connectors use the configured tenant origin and account. Use the account’s Atlassian permissions to limit accessible projects and spaces.
+
+1. Deploy the gateway on the Linux collector host. Give it a dedicated non-root UID and membership in the collector socket group. Start the collector with `GUARDRAIL_GATEWAY_TRUST=/etc/agent-guardrail/gateway-trust.json` and a root-owned file such as:
+
+   ```json
+   {
+     "spiffe://example.com/workloads/codex": {"gateway_uid": 17001, "workload_uid": 17002}
+   }
+   ```
+
+2. Use the HTTPS listener command above with the actual Jira or Confluence HTTPS origin. Add `-integration jira -target jira-cloud`, `-integration confluence -target confluence-cloud`, `-integration mcp -target internal-mcp`, or `-integration openai -target openai`. Set `-collector-socket` if using a custom socket path. Supply the upstream account through `-upstream-authorization-file`, a private file containing the full Authorization header value. The gateway supplies this credential itself. Give the workload a client certificate with the matching URI SAN and keep its key accessible only to that workload account.
+3. Configure the workload’s API client for the gateway HTTPS URL, client certificate and gateway CA. From the enrolled root, use `sdk.gateway_headers("spiffe://example.com/workloads/codex")` and add the returned header to the request. For an already enrolled process, construct `GuardrailSDK(0, [])` and call that helper directly. Keep the header out of logs and refresh it during long runs. Its lifetime is two minutes and it expires immediately when the enrollment ends.
+4. In **Network egress**, allow the gateway IP and port. Remove direct upstream grants and alternate proxy access, and confirm the collector applied the enforcing revision. Each gateway listener forwards to its configured HTTPS origin. MCP supports JSON requests sent by POST to the configured `-mcp-path` (default `/mcp`), with single requests for setup, tool listing and tool calls. Hosted tools on model APIs and local stdio MCP are outside this integration.
+5. After the collector seals and delivers the receipt, open **Incidents → Evidence timeline → AI & MCP Gateway**. Each supported decision records the enrollment PID, provider or server, model or tool or action, and applied profile revision. The console keeps request bodies out of the timeline. To include short JSON request bodies in the downloadable signed artifact, enable **Include request bodies in signed receipts** and start the listener with `-capture-payloads`. Calls require active signed receipt capture. The gateway stops forwarding if capture is paused or the session reaches its receipt event limit. Configure collector receipt delivery and bind its signing public key to show gateway evidence automatically in the console. Use TLS audit settings separately to control kernel-side sampling.
+
+
 ### Bind network egress to a workload
 
 Under **Policies → Network egress → Workload egress bindings**, choose **Add rule**. Select the enrolled systemd unit or exact Kubernetes namespace and Pod name, then enter its allowed destinations and optional protocol and port restrictions. **Review changes → Publish revision** sends the saved profile to assigned collectors. Use **Advanced JSON** to import or edit the same rules in bulk. A binding sets the egress destinations and services for an enrolled workload even when another workload on the same collector runs as the same UID.
