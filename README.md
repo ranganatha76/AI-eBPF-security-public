@@ -1033,9 +1033,11 @@ Workload enrollment, network egress, file protection, TLS audit, signed receipts
 
 1. Add the collector’s `/var/lib/agent-guardrail/receipts/signing.pub` to the console API’s trusted public-key directory and restart the API to load it. This public key stays in the same directory when the output directory changes.
 2. In **Collectors**, choose **Receipt key** on that collector. Paste the hex public key and save it. A trusted public key can be bound to one collector at a time.
-3. Set `"upload_receipts": true` alongside `endpoint`, `id`, and `token` in the collector’s root-owned credential JSON. Restart the collector to enable delivery for subsequently sealed receipts.
+3. In **Deployments → Collectors**, turn **Receipt delivery** on for that collector. It starts sending newly sealed checkpoints and final receipts after its next successful check-in.
 
-The collector preserves each signed file locally and sends an exact copy from its private outbox. Temporary delivery failures leave copies queued across restarts. **Incident Explorer** shows the reporting collector’s name and ID and can search by either. Manual import remains available for pre-existing receipts. To pause incoming uploads, clear the **Receipt key** binding. To stop making new outbox copies, disable `upload_receipts` and restart the collector. Keep enough free disk space for receipts that accumulate during an outage.
+Turning delivery off immediately pauses receipt acceptance at the control plane. After its next check-in, the collector saves newly signed files only on the Linux host. Queued files stay in the private outbox and resume delivery when you turn it back on. Temporary delivery failures leave queued copies across restarts. **Publish signed receipts** in the workload policy controls whether evidence files are created. Manual import remains available.
+
+An older collector config with `"upload_receipts": true` still supplies the local preference until you set the toggle in the UI.
 
 #### Investigate a running workload
 
@@ -1043,7 +1045,7 @@ Open **Workloads → Activity** for a workload or **Incidents → Live denials**
 
 Open **Running checkpoints** under the signed evidence table to review or download a checkpoint before the workload exits. With signed receipt publication enabled, the collector periodically signs a cumulative snapshot using its existing receipt key. The first snapshot is eligible after one minute. Later snapshots require new evidence or a change in reported losses. Each snapshot marks the still-open capture boundary and includes the recording ID of the eventual final receipt. The collector and console retain up to three checkpoint files per recording. The console preserves the verified head within that limit, and the collector keeps undelivered files in its private outbox. Configure automatic receipt delivery to see checkpoints in the console, or import the signed local files. The final receipt still seals separately when the session ends.
 
-Each checkpoint signs its sequence number and the SHA-256 digest of its predecessor. **Checkpoint chain** shows the latest continuous head verified and stored in the control plane. A later upload with a missing predecessor stays pending until the gap is filled. **Download verified head** saves a small reference you can keep independently of both the workload host and the console. Verify a signed checkpoint against that saved reference with:
+Each checkpoint signs its sequence number and the SHA-256 digest of its predecessor. **Checkpoint chain** shows the latest continuous head verified and stored in the control plane. A later upload with a missing predecessor stays pending until the gap is filled. If delivery was off when a predecessor was signed, import that checkpoint manually to close the gap. **Download verified head** saves a small reference you can keep independently of both the workload host and the console. Verify a signed checkpoint against that saved reference with:
 
 ```sh
 agent-guardrail -replay receipt-<checkpoint-id>.json -receipt-public-key signing.pub -checkpoint-head checkpoint-head-<recording-id>.json
