@@ -902,7 +902,8 @@ The verifier prints the linked kernel denial, its supporting application report,
 ## Enterprise deployment assets
 
 - `deploy/agent-guardrail.service` supplies a systemd unit with a constrained capability set, private state storage, and a protected filesystem view. Confirm the capability set against the target kernel and attachment mode before deployment.
-- `.github/workflows/release.yml` builds Linux releases from version tags, signs the binary with GitHub OIDC through Cosign, and publishes build provenance. Verify the signature and attestation against the expected repository and workflow identity before installation.
+- To build without publishing, open **Actions → Build and test → Run workflow** and choose a branch. This manual workflow builds the Linux AMD64 collector and test `.deb`, the control plane, and the UI. It has read-only repository permissions.
+- Push a version tag such as `v0.1.0` to run **Signed Linux release**. The workflow publishes signed AMD64 and ARM64 collector packages to GitHub Releases and a signed collector image to GitHub Container Registry. Verify the signature and attestation against the expected repository and workflow identity before installation.
 
 ## Standalone security console
 
