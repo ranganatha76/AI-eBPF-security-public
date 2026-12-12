@@ -410,12 +410,12 @@ One control plane serves native Linux collectors, Docker collectors, and Kuberne
 
 #### Linux host with the signed installer
 
-Run this once on an AMD64 or ARM64 Ubuntu 24.04 host with systemd. Choose a published version from [GitHub Releases](https://github.com/ranganatha76/AI-eBPF-security/releases) that includes `guardrail-console-<version>.run` and its matching `.sigstore.json` bundle. Install Cosign on the machine where you verify the downloads. The examples use `v0.1.1-rc.2`. Set `VERSION` to the tag you downloaded.
+Run this once on an AMD64 or ARM64 host with Ubuntu 24.04 or newer and systemd. Choose a published version from [GitHub Releases](https://github.com/ranganatha76/AI-eBPF-security/releases) that includes `guardrail-console-<version>.run` and its matching `.sigstore.json` bundle. Install Cosign on the machine where you verify the downloads. Set `VERSION` to the tag you downloaded. The broader Ubuntu version range applies to releases built with this installer change.
 
 From the download directory, verify the installer and run it:
 
 ```sh
-VERSION=v0.1.1-rc.2
+VERSION=vX.Y.Z
 INSTALLER="guardrail-console-${VERSION}.run"
 cosign verify-blob \
   --certificate-identity "https://github.com/ranganatha76/AI-eBPF-security/.github/workflows/release.yml@refs/tags/${VERSION}" \
@@ -425,6 +425,8 @@ sudo bash "./${INSTALLER}"
 ```
 
 The installer sets up Docker Compose, builds the UI and API images locally, and starts seven services. The UI, API, and PostgreSQL provide the control plane. Prometheus, the OpenTelemetry Collector, Loki, and Grafana provide bundled observability. The installer creates a `starter` profile with AI discovery enabled and file protection, network egress, and sensitive data egress in Monitor mode.
+
+Some newer Ubuntu kernels expose a Docker AppArmor regression that prevents the bundled PostgreSQL container from starting. On an affected host, install Docker Engine 29.10.1 or newer, or a distro package with the equivalent fix, before running the installer. [Docker Engine fix](https://docs.docker.com/engine/release-notes/29/#29101) · [Docker installation on Ubuntu](https://docs.docker.com/engine/install/ubuntu/)
 
 Open `http://127.0.0.1:5173` on the control-plane host. Retrieve the operator token with `sudo sed -n 's/^GUARDRAIL_OPERATOR_TOKEN=//p' /var/lib/guardrail-console/console.env`. On a first installation you can pass another port, for example `sudo bash "./${INSTALLER}" 5174`. For remote collectors, put the console behind a reachable HTTPS reverse proxy and use that URL in collector credentials.
 
@@ -451,10 +453,10 @@ Install a collector on each Linux host or Kubernetes node you want to protect. E
 
 ##### Signed collector installer
 
-On each Ubuntu 24.04 host you want to protect, check [Linux kernel requirements](deploy/packages/SUPPORT.md), including BTF, BPF LSM, and cgroup v2. In **Settings → Collectors → Add collector**, enter the control-plane URL reachable from that host and select a profile. Download that host’s `guardrail-collector.json` and transfer it privately. Download the installer for the host architecture and its matching `.sigstore.json` bundle from the same release.
+On each Ubuntu 24.04 or newer host you want to protect, check [Linux kernel requirements and verified platforms](deploy/packages/SUPPORT.md), including BTF, BPF LSM, and cgroup v2. In **Settings → Collectors → Add collector**, enter the control-plane URL reachable from that host and select a profile. Download that host’s `guardrail-collector.json` and transfer it privately. Download the installer for the host architecture and its matching `.sigstore.json` bundle from the same release.
 
 ```sh
-VERSION=v0.1.1-rc.2
+VERSION=vX.Y.Z
 INSTALLER="guardrail-collector-${VERSION}-linux-$(dpkg --print-architecture).run"
 cosign verify-blob \
   --certificate-identity "https://github.com/ranganatha76/AI-eBPF-security/.github/workflows/release.yml@refs/tags/${VERSION}" \
