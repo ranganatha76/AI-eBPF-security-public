@@ -406,6 +406,28 @@ Replace the Python command and script with your workload's absolute executable a
 
 ### Install and enroll a Linux collector
 
+#### Release installers
+
+Set up the control plane once and install a collector on each Ubuntu 24.04 host you want to protect. Download the appropriate installers from the [signed release](https://github.com/ranganatha76/AI-eBPF-security/releases). Each installer includes a companion checksum and Cosign signature bundle in the release assets. Verify the installer against the tagged release workflow identity before running it as root.
+
+On the control-plane host, run:
+
+```sh
+sudo bash ./guardrail-console-VERSION.run
+```
+
+The installer sets up Docker Compose, starts the UI, API, PostgreSQL, and bundled investigation tools, and prints the console URL and the command to retrieve its locally generated operator token. It creates a `starter` profile with AI discovery enabled and file protection, network egress, and sensitive data egress in Monitor mode. For collectors on other hosts, put the console behind a reachable HTTPS reverse proxy.
+
+In **Settings → Collectors → Add collector**, use the reachable control-plane URL and select a policy profile. Download the host’s credential JSON. On that Linux host, run the collector installer for AMD64 or ARM64:
+
+```sh
+sudo bash ./guardrail-collector-VERSION-linux-ARCH.run ./guardrail-collector.json
+```
+
+The collector installer verifies the signed package, enrolls the host, starts the systemd service, and runs host diagnostics. Use the host’s own credential on each installation. For receipt delivery, add the collector’s public key to `/var/lib/guardrail-console/trusted-keys` on the control-plane host, run `sudo docker restart guardrail-console-api-1` to reload trust, and bind the key in the console. See [receipt signing and trust setup](#deliver-signed-receipts-automatically).
+
+#### Install the collector package directly
+
 1. Check the [Linux support matrix](deploy/packages/SUPPORT.md). Download the `agent-guardrail_<version>_<arch>.deb` package and its matching `.deb.sigstore.json` bundle from [Guardrail releases](https://github.com/ranganatha76/AI-eBPF-security/releases). Use the signed release assets and a trusted copy of the installer from this repository. Install Cosign 3.1.5 or newer and the OS packages `systemd` and `ca-certificates` first.
 2. Verify and install the release on Linux.
 
