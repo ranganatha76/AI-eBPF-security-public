@@ -38,7 +38,7 @@ The [architecture](DESIGN.md) explains how these features fit together. The [det
 
 ## Build and run
 
-Choose how the Linux collector receives policy. For a fresh host that will use the UI for live updates, build the collector, then follow [Connect a Linux collector to the console](#connect-a-linux-collector-to-the-console). For a host that will enforce local policy files, follow [Automatically monitor a Linux UID](#automatically-monitor-a-linux-uid). Both modes enforce in the Linux kernel and can produce signed receipts for the same [security console](#standalone-security-console).
+For a fresh deployment, [install the control plane](#installing-the-control-plane) once, then [install the data plane](#installing-the-data-plane) on each host or Kubernetes node you want to protect. For a host that will enforce local policy files, follow [Automatically monitor a Linux UID](#automatically-monitor-a-linux-uid). Managed and standalone collectors enforce in the Linux kernel and can produce signed receipts for the same [security console](#standalone-security-console).
 
 ```mermaid
 flowchart LR
@@ -404,29 +404,68 @@ Leave the collector running. In a second terminal, as the enrolled workload's no
 
 Replace the Python command and script with your workload's absolute executable and arguments. For an app that needs outbound access, place `-enroll-domains api.example.com` before `--` and use a destination authorized for that UID. The launcher waits for acknowledgment and then replaces itself with the workload. A program you start separately is outside that enrollment. Stop the foreground collector with Ctrl+C after the test.
 
-### Install and enroll a Linux collector
+### Installing the control plane
 
-#### Release installers
+One control plane serves native Linux collectors, Docker collectors, and Kubernetes nodes. Choose the signed installer for an Ubuntu host or start Docker Compose directly from a repository checkout.
 
-Set up the control plane once and install a collector on each Ubuntu 24.04 host you want to protect. Download the appropriate installers from the [signed release](https://github.com/ranganatha76/AI-eBPF-security/releases). Each installer includes a companion checksum and Cosign signature bundle in the release assets. Verify the installer against the tagged release workflow identity before running it as root.
+#### Linux host with the signed installer
 
-On the control-plane host, run:
+Run this once on an AMD64 or ARM64 Ubuntu 24.04 host with systemd. Choose a published version from [GitHub Releases](https://github.com/ranganatha76/AI-eBPF-security/releases) that includes `guardrail-console-<version>.run` and its matching `.sigstore.json` bundle. Install Cosign on the machine where you verify the downloads. The examples use `v0.1.1-rc.2`. Set `VERSION` to the tag you downloaded.
 
-```sh
-sudo bash ./guardrail-console-VERSION.run
-```
-
-The installer sets up Docker Compose, starts the UI, API, PostgreSQL, and bundled investigation tools, and prints the console URL and the command to retrieve its locally generated operator token. It creates a `starter` profile with AI discovery enabled and file protection, network egress, and sensitive data egress in Monitor mode. For collectors on other hosts, put the console behind a reachable HTTPS reverse proxy.
-
-In **Settings → Collectors → Add collector**, use the reachable control-plane URL and select a policy profile. Download the host’s credential JSON. On that Linux host, run the collector installer for AMD64 or ARM64:
+From the download directory, verify the installer and run it:
 
 ```sh
-sudo bash ./guardrail-collector-VERSION-linux-ARCH.run ./guardrail-collector.json
+VERSION=v0.1.1-rc.2
+INSTALLER="guardrail-console-${VERSION}.run"
+cosign verify-blob \
+  --certificate-identity "https://github.com/ranganatha76/AI-eBPF-security/.github/workflows/release.yml@refs/tags/${VERSION}" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --bundle "${INSTALLER}.sigstore.json" "$INSTALLER" &&
+sudo bash "./${INSTALLER}"
 ```
 
-The collector installer verifies the signed package, enrolls the host, starts the systemd service, and runs host diagnostics. Use the host’s own credential on each installation. For receipt delivery, add the collector’s public key to `/var/lib/guardrail-console/trusted-keys` on the control-plane host, run `sudo docker restart guardrail-console-api-1` to reload trust, and bind the key in the console. See [receipt signing and trust setup](#deliver-signed-receipts-automatically).
+The installer sets up Docker Compose, builds the UI and API images locally, and starts seven services. The UI, API, and PostgreSQL provide the control plane. Prometheus, the OpenTelemetry Collector, Loki, and Grafana provide bundled observability. The installer creates a `starter` profile with AI discovery enabled and file protection, network egress, and sensitive data egress in Monitor mode.
 
-#### Install the collector package directly
+Open `http://127.0.0.1:5173` on the control-plane host. Retrieve the operator token with `sudo sed -n 's/^GUARDRAIL_OPERATOR_TOKEN=//p' /var/lib/guardrail-console/console.env`. On a first installation you can pass another port, for example `sudo bash "./${INSTALLER}" 5174`. For remote collectors, put the console behind a reachable HTTPS reverse proxy and use that URL in collector credentials.
+
+#### Container host with Docker Compose
+
+On a host with Docker Engine, the Compose plugin, and OpenSSL, run the following from the repository checkout on first startup. The script builds the UI and API images and starts them with PostgreSQL and the observability bundle.
+
+```sh
+install -d -m 0755 "$PWD/console-public-keys"
+export GUARDRAIL_TRUSTED_KEYS_PATH="$PWD/console-public-keys"
+export GUARDRAIL_DB_PASSWORD="$(openssl rand -hex 32)"
+export GUARDRAIL_READER_TOKEN="$(openssl rand -hex 32)"
+export GUARDRAIL_OPERATOR_TOKEN="$(openssl rand -hex 32)"
+./deploy/console/observability/start.sh --wait --wait-timeout 120
+```
+
+Save the secrets in your deployment secret store and reuse them on later starts. Open `http://127.0.0.1:5173` and sign in with `GUARDRAIL_OPERATOR_TOKEN`. Create a profile under **Policies** before registering collectors. For remote collectors, expose the UI through a reachable HTTPS reverse proxy. Add trusted collector `.pub` files to `GUARDRAIL_TRUSTED_KEYS_PATH` and restart the API before binding receipt keys. See [automatic receipt delivery](#deliver-signed-receipts-automatically).
+
+### Installing the data plane
+
+Install a collector on each Linux host or Kubernetes node you want to protect. Each collector uses its own credential and connects to the shared control plane.
+
+#### Install and enroll a Linux collector
+
+##### Signed collector installer
+
+On each Ubuntu 24.04 host you want to protect, check [Linux kernel requirements](deploy/packages/SUPPORT.md), including BTF, BPF LSM, and cgroup v2. In **Settings → Collectors → Add collector**, enter the control-plane URL reachable from that host and select a profile. Download that host’s `guardrail-collector.json` and transfer it privately. Download the installer for the host architecture and its matching `.sigstore.json` bundle from the same release.
+
+```sh
+VERSION=v0.1.1-rc.2
+INSTALLER="guardrail-collector-${VERSION}-linux-$(dpkg --print-architecture).run"
+cosign verify-blob \
+  --certificate-identity "https://github.com/ranganatha76/AI-eBPF-security/.github/workflows/release.yml@refs/tags/${VERSION}" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --bundle "${INSTALLER}.sigstore.json" "$INSTALLER" &&
+sudo bash "./${INSTALLER}" ./guardrail-collector.json
+```
+
+The installer verifies the signed `.deb`, enrolls the host, starts the systemd service, and runs diagnostics. On the **Collectors** page, check **Online** and compare **Active** with **Latest**. For automatic receipt delivery, add the collector’s public key to `/var/lib/guardrail-console/trusted-keys` on the control-plane host, run `sudo docker restart guardrail-console-api-1` to reload trust, and bind the key in the console. See [receipt signing and trust setup](#deliver-signed-receipts-automatically).
+
+##### Install the collector package directly
 
 1. Check the [Linux support matrix](deploy/packages/SUPPORT.md). Download the `agent-guardrail_<version>_<arch>.deb` package and its matching `.deb.sigstore.json` bundle from [Guardrail releases](https://github.com/ranganatha76/AI-eBPF-security/releases). Use the signed release assets and a trusted copy of the installer from this repository. Install Cosign 3.1.5 or newer and the OS packages `systemd` and `ca-certificates` first.
 2. Verify and install the release on Linux.
@@ -448,13 +487,49 @@ The collector installer verifies the signed package, enrolls the host, starts th
 
 For automation, use `sudo guardrail doctor --json`. It checks BTF, BPF LSM, cgroup v2, bpffs, local collector readiness, credential file permissions, and authenticated access to the assigned policy. The profile shown by the control-plane check is the assigned revision. The collector's applied revision appears in the console. For a custom service, pass `--collector-config /path/to/collector.json` and `--socket /path/to/agent.sock`.
 
-#### Upgrade or roll back the collector package
+##### Upgrade or roll back the collector package
 
 Upgrade the control plane first so it accepts the new diagnostics fields. Run `sudo guardrail-install-package PACKAGE SIGNATURE_BUNDLE` with the new package and bundle. A running packaged collector restarts. Keep the same collector credential, systemd settings, and private state directory to preserve identity and receipt signing. Check `sudo guardrail doctor`, the reported build version, and the applied revision after the upgrade.
 
 To restore a previous supported version, run `sudo guardrail-install-package --allow-downgrade PACKAGE SIGNATURE_BUNDLE`. A binary rollback keeps the current control-plane assignment. Roll back an incompatible policy revision in **Policies → Rollout** before starting the older collector. Keep the last verified package and bundle available.
 
 For in-place enforcement continuity on supported systemd workloads, set `GUARDRAIL_PRESERVE_ENFORCEMENT=1` in the root-owned `/etc/agent-guardrail/collector.env` before initial enrollment. This requires a dedicated managed cgroup root, mounted bpffs, and systemd workloads that stay running independently of the collector. See [enforcement continuity](#keep-systemd-workload-enforcement-active-during-collector-replacement) for its scope, state paths, and decommissioning steps. Decommission pinned enforcement before removing the package.
+
+#### Container host with Docker
+
+The GHCR image contains the collector. Run it on an AMD64 Linux host with rootful Docker, a compatible eBPF kernel, and cgroup v2. The collector needs access to the host’s processes and cgroups. Use one collector per host for this setup.
+
+1. In **Settings → Collectors → Add collector**, create a credential using the HTTPS control-plane URL reachable from the container. Download `guardrail-collector.json` and copy it privately to the host. Download `agent-guardrail.image` from the [same release](https://github.com/ranganatha76/AI-eBPF-security/releases). It contains the exact image digest. If the GHCR package is private, sign in to GHCR with the Docker client you use to pull the image.
+2. Verify the image and start it. The example uses the Ubuntu host CA bundle and a named Docker volume for signing keys, receipts, and collector state.
+
+   ```sh
+   VERSION=v0.1.1-rc.2
+   IMAGE=$(cat agent-guardrail.image)
+   cosign verify \
+     --certificate-identity "https://github.com/ranganatha76/AI-eBPF-security/.github/workflows/release.yml@refs/tags/${VERSION}" \
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+     "$IMAGE" &&
+   sudo install -D -o root -g root -m 0600 ./guardrail-collector.json \
+     /etc/agent-guardrail/collector.json &&
+   sudo docker run -d --name guardrail-collector --restart unless-stopped \
+     --privileged --pid=host --cgroupns=host \
+     --hostname "$(hostname)" \
+     --mount type=bind,src=/sys/fs/cgroup,dst=/sys/fs/cgroup \
+     --mount type=bind,src=/etc/ssl/certs/ca-certificates.crt,dst=/etc/ssl/certs/ca-certificates.crt,readonly \
+     --mount type=bind,src=/etc/agent-guardrail/collector.json,dst=/etc/agent-guardrail/collector.json,readonly \
+     --mount type=volume,src=guardrail-collector-state,dst=/var/lib/agent-guardrail \
+     "$IMAGE" -collector-config=/etc/agent-guardrail/collector.json
+   ```
+
+   The container’s `127.0.0.1` refers to the container itself. For policies that refer to host files or a host OpenSSL library, mount the required paths so the collector can resolve them at the configured locations. To use the host launcher or SDK, make `/run/agent-guardrail` available to both the collector and the workload and configure the socket group for that workload.
+3. Check readiness and confirm the applied revision on the **Collectors** page.
+
+   ```sh
+   sudo docker logs --tail 50 guardrail-collector
+   sudo docker exec guardrail-collector agent-guardrail -check-ready
+   ```
+
+For Kubernetes, [deploy the same image through Helm](#deploy-collectors-with-helm) on prepared nodes.
 
 ### Managed Linux deployment
 
@@ -532,17 +607,44 @@ The included integration targets **Linux nodes running rootful containerd 2.x, r
 
 #### Deploy collectors with Helm
 
-1. Prepare containerd 2.x nodes with the Guardrail `createRuntime` hook and label only those nodes `agent-guardrail.io/runtime=enabled`. Follow the kernel and containerd steps below. The chart installs the collector DaemonSet and RuntimeClass. It leaves the node's runtime configuration under your control.
-2. Register each node in Guardrail with a distinct collector credential and a common, dedicated default profile for that cluster. Save the credential on that node at `/etc/agent-guardrail/collector.json` as root with mode `0600`. The profile must set `kubernetes_cgroup_root` and `kubernetes_policy_uid`; its cgroup root must match the host OCI hook. Prepare root-owned directories at `/run/agent-guardrail` and `/var/lib/agent-guardrail`. Run either the Helm collector or the host collector service on a node. The DaemonSet needs host PID and cgroup access, so use a dedicated privileged namespace with restricted administrator access.
-3. Set `GUARDRAIL_IMAGE_DIGEST` to the verified SHA-256 digest of an approved image built from this source, then install the chart.
+1. Use the shared [control plane](#installing-the-control-plane). On each target AMD64 node, check the kernel and runtime prerequisites in the [node preparation guide](#prepare-each-kubernetes-node). The Helm chart installs the collector DaemonSet and RuntimeClass. If you have a host collector service on the same node, stop it before starting the DaemonSet.
+2. Create a default policy profile for the cluster. Set `kubernetes_cgroup_root` to match the OCI hook and set `kubernetes_policy_uid` to the profile’s nonzero registration principal UID. Register each node with that profile and a distinct credential. On each node, run these commands with its downloaded `guardrail-collector.json`, `agent-guardrail` release binary, and `agent-guardrail.sigstore.json` bundle:
 
    ```sh
-   helm upgrade --install guardrail deploy/helm/guardrail \
-     --namespace guardrail-system --create-namespace \
-     --set-string image.digest="$GUARDRAIL_IMAGE_DIGEST"
+   VERSION=v0.1.1-rc.2
+   cosign verify-blob \
+     --certificate-identity "https://github.com/ranganatha76/AI-eBPF-security/.github/workflows/release.yml@refs/tags/${VERSION}" \
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+     --bundle agent-guardrail.sigstore.json agent-guardrail &&
+   sudo install -o root -g root -m 0755 ./agent-guardrail /usr/local/sbin/agent-guardrail &&
+   sudo install -d -m 0755 /etc/agent-guardrail /run/agent-guardrail /var/lib/agent-guardrail &&
+   sudo install -o root -g root -m 0600 ./guardrail-collector.json \
+     /etc/agent-guardrail/collector.json
    ```
 
-4. Set `runtimeClassName: guardrail` on managed Pod templates. For automatic RuntimeClass selection, install Kyverno, enable `admission.kyverno.enabled` in the chart, and set both `admission.namespaceSelector` and `admission.podSelector`. Both selectors must match. The admission policy requires the Guardrail RuntimeClass on selected Pods and excludes the collector namespace. Recreate existing Pods to enroll them. Only trusted principals should control targeting labels and Pod specifications in enrolled namespaces.
+   The binary runs the host OCI hook. Once it is installed, [configure the containerd handler](#configure-the-containerd-handler) on each node.
+
+3. On your Kubernetes admin machine, use a repo checkout at the release tag and download `agent-guardrail.image` from that release. Replace `worker-node-1` with a prepared node and repeat the label command for each prepared node. Use a dedicated namespace that permits privileged Pods, with access restricted to administrators. For a private GHCR package, configure registry pull access on the cluster before installing the chart.
+
+   ```sh
+   kubectl label node worker-node-1 agent-guardrail.io/runtime=enabled
+
+   VERSION=v0.1.1-rc.2
+   IMAGE=$(cat agent-guardrail.image)
+   cosign verify \
+     --certificate-identity "https://github.com/ranganatha76/AI-eBPF-security/.github/workflows/release.yml@refs/tags/${VERSION}" \
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+     "$IMAGE" &&
+   helm upgrade --install guardrail deploy/helm/guardrail \
+     --namespace guardrail-system --create-namespace \
+     --set-string image.repository="${IMAGE%@*}" \
+     --set-string image.digest="${IMAGE##*@}" \
+     --wait --timeout 5m
+
+   kubectl -n guardrail-system get pods -o wide
+   ```
+
+4. Set `runtimeClassName: guardrail` on managed Pod templates and redeploy those workloads. For a Deployment, set it under `spec.template.spec`. Check acknowledged revisions under **Deployments → Per-node rollout** and the applied profile under **Reported Pods**. For automatic RuntimeClass selection, install Kyverno, enable `admission.kyverno.enabled` in the chart, and set both `admission.namespaceSelector` and `admission.podSelector`. Both selectors must match. The admission policy requires the Guardrail RuntimeClass on selected Pods and excludes the collector namespace. Only trusted principals should control targeting labels and Pod specifications in enrolled namespaces.
 
 The chart uses a projected service-account token with get-only permissions to read verified Pod identity, controller ownership, and namespace labels. [Kubernetes RuntimeClass](https://kubernetes.io/docs/concepts/containers/runtime-class/) · [Kyverno mutation](https://kyverno.io/policies/psp-migration/add-runtimeclassname/add-runtimeclassname/)
 
@@ -585,13 +687,15 @@ Open **Per-node rollout** to see each node's desired and acknowledged assignment
 
    Alternatively, set the Kubernetes cgroup root and profile UID in an exported `runtime.json` and pass `-runtime-policy`. Explicit flags take precedence. Keep the OCI hook's cgroup root aligned with the collector.
 
-4. **Enable the containerd handler.** Merge the [containerd runtime stanza](deploy/kubernetes/containerd-runtime.toml) into the node's version-3 configuration. In the node's approved OCI base spec, append the [Guardrail hook](deploy/kubernetes/oci-hook.json) to the `hooks.createRuntime` array. Preserve the other hooks and security settings. Save the resulting root-owned spec as `/etc/containerd/guardrail-oci.json`, which is the path used by the provided stanza. Use an approved local OCI spec as the starting point. If you don't have one, generate and review a base spec with the node's installed runc first. On an approved maintenance node, restart containerd and verify that the Guardrail handler appears in the resulting configuration.
+#### Configure the containerd handler
 
-   ```sh
-   sudo systemctl restart containerd
-   sudo systemctl status containerd --no-pager
-   sudo containerd config dump | grep -A 10 'runtimes.guardrail'
-   ```
+Merge the [containerd runtime stanza](deploy/kubernetes/containerd-runtime.toml) into the node's version-3 configuration. In the node's approved OCI base spec, append the [Guardrail hook](deploy/kubernetes/oci-hook.json) to the `hooks.createRuntime` array. Preserve the other hooks and security settings. Save the resulting root-owned spec as `/etc/containerd/guardrail-oci.json`. Use an approved local OCI spec as the starting point. If you need a base spec, generate and review one with the node's installed runc first. On an approved maintenance node, restart containerd and verify the handler.
+
+```sh
+sudo systemctl restart containerd
+sudo systemctl status containerd --no-pager
+sudo containerd config dump | grep -A 10 'runtimes.guardrail'
+```
 
 #### Enroll and verify a Pod
 
@@ -926,7 +1030,7 @@ The verifier prints the linked kernel denial, its supporting application report,
 - For offline testing, download the Linux AMD64 image archive (`agent-guardrail-<version>-linux-amd64.tar.gz`) with its checksum and Cosign signature bundle from the release. Verify the archive before loading it with `docker load -i agent-guardrail-<version>-linux-amd64.tar.gz`.
 - `deploy/agent-guardrail.service` supplies a systemd unit with a constrained capability set, private state storage, and a protected filesystem view. Confirm the capability set against the target kernel and attachment mode before deployment.
 - To build without publishing, open **Actions → Build and test → Run workflow** and choose a branch. This manual workflow builds the Linux AMD64 collector and test `.deb`, the control plane, and the UI. It has read-only repository permissions.
-- In GitHub, go to **Actions → Signed Linux release → Run workflow**, select `main`, enter a **version** such as `v0.1.0`, and click **Run workflow**. The first run creates the version tag on the selected commit and starts the release on that tag. The tagged run publishes signed AMD64 and ARM64 collector packages with checksums and signature bundles to GitHub Releases, and a signed collector image to GitHub Container Registry. GitHub build attestations are enabled for public repositories. Private repositories with an eligible GitHub plan can enable them with the `ENABLE_GITHUB_ATTESTATIONS` repository variable set to `true`.
+- In GitHub, go to **Actions → Signed Linux release → Run workflow**, select `main`, enter a **version** such as `v0.1.0`, and click **Run workflow**. The first run creates the version tag on the selected commit and starts the release on that tag. The tagged run publishes the signed control-plane installer, AMD64 and ARM64 collector installers and `.deb` packages, and the AMD64 collector image. The installers, packages, checksums, signature bundles, and `agent-guardrail.image` digest reference appear in GitHub Releases. The signed collector image is stored in GitHub Container Registry. GitHub build attestations are enabled for public repositories. Private repositories with an eligible GitHub plan can enable them with the `ENABLE_GITHUB_ATTESTATIONS` repository variable set to `true`.
 
 ## Standalone security console
 
@@ -964,19 +1068,9 @@ A named user can have a different role in each host group. Administrators create
 
 Use **Deployments** or **Settings → Collectors** to search the fleet and review queue depth, oldest pending receipt, and reported event loss. Read those values alongside the collector’s last check-in and sample time. A health report can be unreported or stale, and event loss can include kernel drops, tracking failures, and recorder drops. The policy rollout view also supports server-side collector search and pagination. See [fleet scale and delivery health](docs/fleet-scale.md) for field definitions, benchmark results, and test commands.
 
-### Run with Docker Compose
+### Import signed receipts
 
-Create a directory with the trusted `signing.pub` from each collector, giving each file a distinct `.pub` name. Distribute these files through a trusted channel. Keep `signing.key` on its collector. The API reloads the trust directory on restart. Keep old public keys during rotation if reviewers still need to verify their receipts.
-
-```sh
-export GUARDRAIL_TRUSTED_KEYS_PATH=/absolute/path/to/public-keys
-export GUARDRAIL_DB_PASSWORD="$(openssl rand -hex 32)"
-export GUARDRAIL_READER_TOKEN="$(openssl rand -hex 32)"
-export GUARDRAIL_OPERATOR_TOKEN="$(openssl rand -hex 32)"
-make console-up
-```
-
-Open `http://127.0.0.1:5173` or use the UI port you set in `.env`. Sign in with the operator token. **Incidents → Investigate in connected tools** includes the bundled Grafana, Observability, and SIEM links automatically. Save the initial secrets in your deployment secret store. The Compose database initializes its password when its data volume is empty. Restarting an existing deployment requires the configured database password.
+Copy each collector’s trusted `signing.pub` into the console trust directory under a distinct `.pub` name. Keep `signing.key` on its collector. The API reloads the trust directory on restart. Keep old public keys during rotation if reviewers still need to verify their receipts.
 
 ```sh
 curl --fail-with-body \
@@ -1151,7 +1245,7 @@ The console counts verified policy blocks, would-deny decisions, and runtime fin
 
 ##### Install the bundled observability stack
 
-The standard [Docker Compose launch](#run-with-docker-compose) includes the observability bundle. You can also run the launcher directly:
+The standard [Docker Compose launch](#container-host-with-docker-compose) includes the observability bundle. You can also run the launcher directly:
 
 ```sh
 ./deploy/console/observability/start.sh
