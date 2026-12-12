@@ -164,7 +164,7 @@ Open **Policies → AI & MCP Gateway** in the workload’s profile. Add the targ
 2. Use the HTTPS listener command above with the actual Jira or Confluence HTTPS origin. Add `-integration jira -target jira-cloud`, `-integration confluence -target confluence-cloud`, `-integration mcp -target internal-mcp`, or `-integration openai -target openai`. Set `-collector-socket` if using a custom socket path. Supply the upstream account through `-upstream-authorization-file`, a private file containing the full Authorization header value. The gateway supplies this credential itself. Give the workload a client certificate with the matching URI SAN and keep its key accessible only to that workload account.
 3. Configure the workload’s API client for the gateway HTTPS URL, client certificate and gateway CA. From the enrolled root, use `sdk.gateway_headers("spiffe://example.com/workloads/codex")` and add the returned header to the request. For an already enrolled process, construct `GuardrailSDK(0, [])` and call that helper directly. Keep the header out of logs and refresh it during long runs. Its lifetime is two minutes and it expires immediately when the enrollment ends.
 4. In **Network egress**, allow the gateway IP and port. Remove direct upstream grants and alternate proxy access, and confirm the collector applied the enforcing revision. Each gateway listener forwards to its configured HTTPS origin. MCP supports JSON requests sent by POST to the configured `-mcp-path` (default `/mcp`), with single requests for setup, tool listing and tool calls. Hosted tools on model APIs and local stdio MCP are outside this integration.
-5. After the collector seals and delivers the receipt, open **Incidents → Evidence timeline → AI & MCP Gateway**. Each supported decision records the enrollment PID, provider or server, model or tool or action, and applied profile revision. The console keeps request bodies out of the timeline. To include short JSON request bodies in the downloadable signed artifact, enable **Include request bodies in signed receipts** and start the listener with `-capture-payloads`. Calls require active signed receipt capture. The gateway stops forwarding if capture is paused or the session reaches its receipt event limit. Configure collector receipt delivery and bind its signing public key to show gateway evidence automatically in the console. Use TLS audit settings separately to control kernel-side sampling.
+5. After the collector seals and delivers the receipt, open **Incidents → Signed receipts**, select the receipt, and choose **Evidence timeline → AI & MCP Gateway**. Each supported decision records the enrollment PID, provider or server, model or tool or action, and applied profile revision. The console keeps request bodies out of the timeline. To include short JSON request bodies in the downloadable signed artifact, enable **Include request bodies in signed receipts** and start the listener with `-capture-payloads`. Calls require active signed receipt capture. The gateway stops forwarding if capture is paused or the session reaches its receipt event limit. Configure collector receipt delivery and bind its signing public key to show gateway evidence automatically in the console. Use TLS audit settings separately to control kernel-side sampling.
 
 
 ### Bind network egress to a workload
@@ -1054,6 +1054,67 @@ agent-guardrail -replay receipt-<checkpoint-id>.json -receipt-public-key signing
 To verify multiple retained links, give the oldest file to `-replay`, and append the remaining files in sequence order after the flags. Verification fails if a link is missing or if the supplied files end before the saved head. The head covers checkpoints received and verified by the control plane. Events or checkpoints that never reached it are outside that verification boundary.
 
 
+
+#### Incident groups and integrations
+
+Open **Incidents → Investigate** to see the workload, rule, outcome, occurrence count, first and last seen, and samples linked directly to signed timeline events. **Signed receipts** still opens the execution evidence archive. **Monitor impact** and **Live denials** show activity before signed evidence arrives.
+
+The console counts verified policy blocks, would-deny decisions, and runtime findings. Each recording contributes its newest checkpoint or final receipt, so retries and cumulative snapshots do not multiply counts. A final receipt can revise the count when it trims post-exit events. Linux systemd bindings and verified executable identities can group across restarts. Kubernetes groups are scoped to the signed Pod UID when available. PID-only recordings have their own scope. New receipts include signed collector observation times. Historical entries without an observation time use the signed capture time. The console indexes retained historical receipts in the background.
+
+##### Install the bundled observability stack
+
+After configuring the console’s database, operator and reader tokens, and trusted receipt keys as described in the console setup, start Guardrail with its observability bundle:
+
+```sh
+./deploy/console/observability/start.sh
+```
+
+The bundle includes Prometheus, Grafana, OpenTelemetry Collector, and Loki. Guardrail configures metrics scraping and sends redacted incident logs and signed OCSF findings to the bundled receiver. Grafana has dashboards for fleet health, OTLP incident logs, and OCSF findings. Each incident links to the applicable dashboards under **Investigate in connected tools**. The Grafana metrics dashboard also works as a fleet-wide view using its own time range. Historical Grafana samples start when Prometheus first scrapes Guardrail.
+
+Open the bundled Grafana dashboards from a signed-in Guardrail console. Guardrail opens a short-lived Grafana viewer session and proxies dashboard requests through `/dashboards/`. For an HTTPS deployment, set `GUARDRAIL_BUNDLED_GRAFANA_URL` to the public console origin followed by `/dashboards/`. Customer-managed dashboard links use the customer’s existing login. Prometheus, Loki, and the bundled OCSF listener stay on the internal Docker network. The OTLP/HTTP receiver binds to loopback on port `4318` by default. The launcher requires Docker Compose and OpenSSL with Ed25519 support. On macOS it uses Homebrew OpenSSL 3 when available. Keep the private state directory and the Compose volumes to preserve credentials and data across restarts. Prometheus and Loki retain 15 days by default.
+
+You can also run the base console with your existing tools. The editable URLs in **Settings → Integrations → Investigation links** open browser dashboards. The delivery endpoints in the table below send records or expose metrics. Configure both when operators need investigation links and data delivery. The bundled defaults can be overridden in the UI, including clearing an individual link.
+
+Configure delivery on the control plane, then open **Settings → Integrations** to check pending groups, retry errors, and last successful delivery. An operator can pause and resume any configured integration. Pending push exports stay queued while paused. An operator can save Grafana, observability, and SIEM links from this screen. Link query values support `{incident_id}`, `{collector_id}`, `{workload_id}`, `{rule}`, `{from_ms}`, and `{to_ms}`. For example, use `https://grafana.example.com/d/guardrail-incidents?from={from_ms}&to={to_ms}`. Set `GUARDRAIL_INCIDENT_CONSOLE_URL` to the public HTTPS console URL to include go-back links in exports.
+
+| Integration | Control plane configuration |
+| --- | --- |
+| Prometheus | Set a distinct `GUARDRAIL_METRICS_TOKEN` of at least 32 characters. Scrape `/metrics` with that bearer token over your HTTPS console or API endpoint. Import [the Grafana dashboard](deploy/console/guardrail-incidents-dashboard.json) and select the Guardrail Prometheus data source. |
+| OpenTelemetry | Set `GUARDRAIL_OTLP_ENDPOINT` to the HTTPS OTLP/HTTP JSON logs URL, usually ending in `/v1/logs`. Search logs by `guardrail.incident_id`. |
+| OCSF | Set `GUARDRAIL_OCSF_ENDPOINT` to an HTTPS ingestion endpoint that accepts one OCSF 1.9 Detection Finding JSON document per POST. Use `finding_info.uid` as the group key and `metadata.uid` to deduplicate retries. |
+| Kubernetes OpenReports | Install the [OpenReports CRD](https://openreports.io/docs/api/) in the target cluster. Set `GUARDRAIL_OPENREPORTS_ENDPOINT` to the Kubernetes HTTPS API origin, `GUARDRAIL_OPENREPORTS_TOKEN_FILE` to the service account bearer token file, and `GUARDRAIL_OPENREPORTS_COLLECTORS` and `GUARDRAIL_OPENREPORTS_NAMESPACES` to space-separated values for that cluster. The service account needs `create` and `patch` access to `reports.openreports.io` in those namespaces. Use the cluster CA if it is outside the system trust store. Reports are attached to the signed Pod UID so Kubernetes can garbage-collect them when the Pod is removed. |
+
+For HTTPS push integrations, each prefix accepts `_TOKEN_FILE` and `_CA_FILE`. Mount these files read-only into the API container in a Compose override, readable by its service user. Outbound endpoints are set by the deployment administrator. Updates are asynchronous and retry from PostgreSQL. A destination can receive the same revision again if an acknowledgement is lost. Each export carries a group ID and revision. Payloads omit commands, file paths, destination addresses, and application payloads. Prometheus exposes bounded outcome and health labels. The signed occurrence metric is a gauge because a final receipt can lower a count.
+
+For Prometheus Operator, configure a `ServiceMonitor` matching your Guardrail metrics Service. Use a named HTTPS port, `path: /metrics`, and `authorization.credentials` pointing to a Secret in the ServiceMonitor namespace. Use the metrics token as the Secret value and set `tlsConfig` for your private CA where required. The base and bundled installers leave Kubernetes reporting opt-in. Set `GUARDRAIL_OPENREPORTS_EVENTS=true` to also publish a Kubernetes Event for each incident group when it first reaches the API. Grant `create` on `events.events.k8s.io` in the selected namespaces for this option.
+
+##### Correlate workload traces with Guardrail decisions
+
+The bundled OpenTelemetry receiver accepts traces, metrics, and logs over OTLP/HTTP without an authorization header. Point the workload’s exporter at the private receiver URL. For a workload on the same host as the bundle, use:
+
+```sh
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+export OTEL_EXPORTER_OTLP_ENDPOINT=https://localhost:4318
+export OTEL_EXPORTER_OTLP_CERTIFICATE=/path/to/guardrail/observability/telemetry.crt
+```
+
+For workloads on another Linux host, use the receiver’s internal HTTPS address and trusted CA. Keep the default loopback binding behind a private TLS reverse proxy, or set `GUARDRAIL_OTLP_BIND_ADDRESS` to a specific private interface and limit source access with a firewall. The bundled certificate covers loopback and the Docker service name. For Kubernetes, point the same environment variables at your internal OpenTelemetry Service or private gateway. Restrict who can send telemetry using a NetworkPolicy or private network controls. A customer-managed OpenTelemetry Collector can forward traces to the Guardrail timeline over a private listener when `GUARDRAIL_TRACE_ADDRESS` is set for a native console. The listener accepts OTLP/HTTP at `/v1/traces`. Terminate TLS at a private gateway before forwarding to that listener across a trusted local network.
+
+To send telemetry onwards, set `GUARDRAIL_CONNECTED_OTLP_ENDPOINT` to the customer’s private HTTPS OTLP/HTTP base URL before running the bundle launcher. Set `GUARDRAIL_CONNECTED_OTLP_CA_FILE` to a PEM CA bundle if the destination uses a private CA. The receiver forwards traces, logs, and metrics using the standard `/v1/traces`, `/v1/logs`, and `/v1/metrics` paths. It also sends logs to bundled Loki and exposes application metrics to bundled Prometheus. Customer-configured sinks receive the telemetry supplied by the exporter. Configure redaction at the source or in your OpenTelemetry Collector when application payloads should stay private.
+
+Guardrail automatically links trace spans to the workload timeline when standard OpenTelemetry metadata identifies one workload. For Kubernetes, it uses `k8s.pod.uid` emitted by the exporter or enriched by the cluster’s OpenTelemetry Collector. For Linux, it matches `host.name` and `process.pid` to a current collector inventory. Applications still need to emit OTLP telemetry. Applications that already emit it can use their existing exporter and resource detectors. Guardrail leaves ambiguous spans unassigned and continues forwarding them to the configured OTLP destination. Older exporters can continue using the optional `guardrail.workload.id` resource attribute.
+
+Open **Workloads → Activity → Workload trace timeline** to see matched spans. Guardrail keeps up to seven days and the latest 4,096 spans per workload. The metadata is supplied by the exporter and intended for investigation. Kernel decisions remain in signed execution receipts.
+
+##### Verify OCSF findings
+
+Bundled exports are signed with a dedicated Ed25519 key. For an external installation, generate an Ed25519 PEM key and mount it read-only using `GUARDRAIL_OCSF_SIGNING_KEY_FILE`. Download the verification key in **Settings → Integrations** and distribute it to the receiving system through a trusted channel. Preserve the original export at the receiver for independent checking.
+
+```sh
+go run ./cmd/guardrail-verify-ocsf -key guardrail-ocsf.pub.pem finding.json
+```
+
+Each signed export includes the incident revision and sample receipt IDs, event sequence numbers, and SHA-256 digests of the archived receipts. Open a sample receipt in Guardrail or compare a downloaded receipt’s SHA-256 digest to the exported sample, then verify the receipt using its trusted collector key.
 
 #### Apply exported policy files with systemd
 
