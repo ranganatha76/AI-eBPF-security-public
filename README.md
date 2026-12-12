@@ -1037,6 +1037,22 @@ Workload enrollment, network egress, file protection, TLS audit, signed receipts
 
 The collector preserves each signed file locally and sends an exact copy from its private outbox. Temporary delivery failures leave copies queued across restarts. **Incident Explorer** shows the reporting collector’s name and ID and can search by either. Manual import remains available for pre-existing receipts. To pause incoming uploads, clear the **Receipt key** binding. To stop making new outbox copies, disable `upload_receipts` and restart the collector. Keep enough free disk space for receipts that accumulate during an outage.
 
+#### Investigate a running workload
+
+Open **Workloads → Activity** for a workload or **Incidents → Live denials** for the fleet. Managed collectors send up to 100 recent enforced denials per collector. The feed shows the operation, rule, process, collector, and recording ID. It omits paths, destinations, command arguments, and payloads. The console shows the most recent 100 matching denials in a 15-minute window and refreshes every few seconds.
+
+Open **Running checkpoints** under the signed evidence table to review or download a checkpoint before the workload exits. With signed receipt publication enabled, the collector periodically signs a cumulative snapshot using its existing receipt key. The first snapshot is eligible after one minute. Later snapshots require new evidence or a change in reported losses. Each snapshot marks the still-open capture boundary and includes the recording ID of the eventual final receipt. The collector and console retain up to three checkpoint files per recording. The console preserves the verified head within that limit, and the collector keeps undelivered files in its private outbox. Configure automatic receipt delivery to see checkpoints in the console, or import the signed local files. The final receipt still seals separately when the session ends.
+
+Each checkpoint signs its sequence number and the SHA-256 digest of its predecessor. **Checkpoint chain** shows the latest continuous head verified and stored in the control plane. A later upload with a missing predecessor stays pending until the gap is filled. **Download verified head** saves a small reference you can keep independently of both the workload host and the console. Verify a signed checkpoint against that saved reference with:
+
+```sh
+agent-guardrail -replay receipt-<checkpoint-id>.json -receipt-public-key signing.pub -checkpoint-head checkpoint-head-<recording-id>.json
+```
+
+To verify multiple retained links, give the oldest file to `-replay`, and append the remaining files in sequence order after the flags. Verification fails if a link is missing or if the supplied files end before the saved head. The head covers checkpoints received and verified by the control plane. Events or checkpoints that never reached it are outside that verification boundary.
+
+
+
 #### Apply exported policy files with systemd
 
 On the Linux collector, install the files you exported from the UI. The following example assumes `registration.json`, `runtime.json`, and `sensitivity.json` are in the current directory and the Guardrail worker account already exists.
