@@ -903,7 +903,7 @@ The verifier prints the linked kernel denial, its supporting application report,
 
 - `deploy/agent-guardrail.service` supplies a systemd unit with a constrained capability set, private state storage, and a protected filesystem view. Confirm the capability set against the target kernel and attachment mode before deployment.
 - To build without publishing, open **Actions → Build and test → Run workflow** and choose a branch. This manual workflow builds the Linux AMD64 collector and test `.deb`, the control plane, and the UI. It has read-only repository permissions.
-- Create and push a version tag such as `v0.1.0` from a commit that contains the manual release workflow. In GitHub, go to **Actions → Signed Linux release → Run workflow**, select `main`, enter the tag in **version**, and click **Run workflow**. The first run starts the release on the tag. The tagged run builds and signs the AMD64 and ARM64 collector packages for GitHub Releases and the collector image for GitHub Container Registry. The run also publishes checksums, signature bundles, and build provenance.
+- In GitHub, go to **Actions → Signed Linux release → Run workflow**, select `main`, enter a **version** such as `v0.1.0`, and click **Run workflow**. The first run creates the version tag on the selected commit and starts the release on that tag. The tagged run publishes signed AMD64 and ARM64 collector packages with checksums and signature bundles to GitHub Releases, and a signed collector image to GitHub Container Registry. GitHub build attestations are enabled for public repositories. Private repositories with an eligible GitHub plan can enable them with the `ENABLE_GITHUB_ATTESTATIONS` repository variable set to `true`.
 
 ## Standalone security console
 
