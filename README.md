@@ -1057,7 +1057,7 @@ To verify multiple retained links, give the oldest file to `-replay`, and append
 
 #### Incident groups and integrations
 
-Open **Incidents → Investigate** to see the workload, rule, outcome, occurrence count, first and last seen, and samples linked directly to signed timeline events. **Signed receipts** still opens the execution evidence archive. **Monitor impact** and **Live denials** show activity before signed evidence arrives.
+Open **Incidents → Investigate** for the decision summary, recorded policy revision, and a combined timeline of signed decision samples and nearby application traces. Trace context is matched by workload and time. Use **New since rollout** to see groups first observed after a collector’s applicable rollout started, where the receipts report that revision. **Signed receipts** still opens the execution evidence archive. **Monitor impact** and **Live denials** show activity before signed evidence arrives.
 
 The console counts verified policy blocks, would-deny decisions, and runtime findings. Each recording contributes its newest checkpoint or final receipt, so retries and cumulative snapshots do not multiply counts. A final receipt can revise the count when it trims post-exit events. Linux systemd bindings and verified executable identities can group across restarts. Kubernetes groups are scoped to the signed Pod UID when available. PID-only recordings have their own scope. New receipts include signed collector observation times. Historical entries without an observation time use the signed capture time. The console indexes retained historical receipts in the background.
 
