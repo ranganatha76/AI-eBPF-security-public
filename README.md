@@ -391,6 +391,36 @@ Leave the collector running. In a second terminal, as the enrolled workload's no
 
 Replace the Python command and script with your workload's absolute executable and arguments. For an app that needs outbound access, place `-enroll-domains api.example.com` before `--` and use a destination authorized for that UID. The launcher waits for acknowledgment and then replaces itself with the workload. A program you start separately is outside that enrollment. Stop the foreground collector with Ctrl+C after the test.
 
+### Install and enroll a Linux collector
+
+1. Check the [Linux support matrix](deploy/packages/SUPPORT.md). Download the `agent-guardrail_<version>_<arch>.deb` package and its matching `.deb.sigstore.json` bundle from [Guardrail releases](https://github.com/ranganatha76/AI-eBPF-security/releases). Use the signed release assets and a trusted copy of the installer from this repository. Install Cosign 3.1.5 or newer and the OS packages `systemd` and `ca-certificates` first.
+2. Verify and install the release on Linux.
+
+   ```sh
+   sudo ./deploy/packages/install-signed-deb.sh ./agent-guardrail_VERSION_ARCH.deb ./agent-guardrail_VERSION_ARCH.deb.sigstore.json
+   ```
+
+   The installer verifies the package against the Guardrail release workflow identity before passing it to `dpkg`. On a fresh host, package installation leaves the collector stopped until it has a credential.
+3. In **Settings → Collectors → Add collector**, select a published policy profile and enter the HTTPS control plane URL reachable from that Linux host. Download `guardrail-collector.json` and transfer it privately to that host. Run:
+
+   ```sh
+   sudo guardrail enroll < guardrail-collector.json
+   sudo guardrail doctor
+   ```
+
+   Enrollment verifies access to the assigned profile, writes `/etc/agent-guardrail/collector.json` as root with mode `0600`, and enables and starts the systemd service. Run the same enrollment command to retry a failed startup. A different credential requires an explicit identity replacement. Remove the downloaded copy when finished.
+4. Under **Settings → Collectors**, open **Host diagnostics** to see the collector binary version, kernel, and applied default-profile modes. An offline host shows its last report. For scoped profiles and exceptions, open the individual workload.
+
+For automation, use `sudo guardrail doctor --json`. It checks BTF, BPF LSM, cgroup v2, bpffs, local collector readiness, credential file permissions, and authenticated access to the assigned policy. The profile shown by the control-plane check is the assigned revision. The collector's applied revision appears in the console. For a custom service, pass `--collector-config /path/to/collector.json` and `--socket /path/to/agent.sock`.
+
+#### Upgrade or roll back the collector package
+
+Upgrade the control plane first so it accepts the new diagnostics fields. Run `sudo guardrail-install-package PACKAGE SIGNATURE_BUNDLE` with the new package and bundle. A running packaged collector restarts. Keep the same collector credential, systemd settings, and private state directory to preserve identity and receipt signing. Check `sudo guardrail doctor`, the reported build version, and the applied revision after the upgrade.
+
+To restore a previous supported version, run `sudo guardrail-install-package --allow-downgrade PACKAGE SIGNATURE_BUNDLE`. A binary rollback keeps the current control-plane assignment. Roll back an incompatible policy revision in **Policies → Rollout** before starting the older collector. Keep the last verified package and bundle available.
+
+For in-place enforcement continuity on supported systemd workloads, set `GUARDRAIL_PRESERVE_ENFORCEMENT=1` in the root-owned `/etc/agent-guardrail/collector.env` before initial enrollment. This requires a dedicated managed cgroup root, mounted bpffs, and systemd workloads that stay running independently of the collector. See [enforcement continuity](#keep-systemd-workload-enforcement-active-during-collector-replacement) for its scope, state paths, and decommissioning steps. Decommission pinned enforcement before removing the package.
+
 ### Managed Linux deployment
 
 The systemd service starts a root BPF loader and a separate `agent-guardrail-worker` process. The worker receives the public listener and the runtime maps it needs. It handles enrollment, DNS, audit, responses, and receipt signing. The loader retains the BPF programs and links. systemd waits for worker readiness before starting dependent workload services.
@@ -875,6 +905,27 @@ The UI defaults to `http://127.0.0.1:5173` on the console host. When a port is b
 | `GUARDRAIL_LOCAL_API_PORT` | `8081` | The native Go API startup command and the Vite API proxy |
 
 Run Compose from the repository root so it loads `.env`. If you change the native API port, restart the API and the UI so the listener and proxy use the same port. If you change the UI port, update the browser URL and any HTTPS reverse proxy that forwards to it.
+
+### Fleet and team administration
+
+Sign in with the configured operator token and open **Settings → Fleet administration**. Create host groups such as Development and Production. Assign a group when registering a collector or move an existing collector from **Collector membership**. A collector belongs to one group. Moving it changes which named users can access the collector and its evidence.
+
+Create a named user and share the one-time sign-in token with that person privately. The token is displayed once and PostgreSQL stores its digest. Disabling the account blocks subsequent requests and dashboard access. The configured operator token remains available for administering the console.
+
+| Role | Access |
+| --- | --- |
+| Viewer | Review collectors, workloads, incidents, and audit entries in assigned host groups |
+| Operator | View evidence, manage eligible policies and workload enrollment, and request quarantine or scoped exceptions |
+| Approver | View evidence and approve scoped exceptions requested by another person |
+| Fleet administrator | Manage host groups, named users, fleet roles, and console-wide settings |
+
+A named user can have a different role in each host group. Administrators create profiles before assigning them to collectors or workloads. A scoped user can open a shared profile when every affected collector is in one of their assigned groups. Publishing policy or changing a rollout requires the Operator role across every affected group.
+
+**Settings → Audit trail** records accepted policy publishes, rollout changes, workload assignments, quarantine and exception actions, and changes to fleet access. Each entry records the actor, target, time, and affected groups, with a revision or reason where available. Emergency entries record the request. The workload view shows whether the collector applied it.
+
+### Fleet scale and delivery health
+
+Use **Deployments** or **Settings → Collectors** to search the fleet and review queue depth, oldest pending receipt, and reported event loss. The policy rollout view also supports server-side collector search and pagination. See [fleet scale and delivery health](docs/fleet-scale.md) for field definitions, measured capacity, and the test commands.
 
 ### Run with Docker Compose
 
