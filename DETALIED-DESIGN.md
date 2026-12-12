@@ -1,6 +1,6 @@
 # Guardrail detailed design
 
-Guardrail controls what an enrolled Linux workload can do at selected operating-system checkpoints. It can deny covered file and network operations even when those operations come from a child process. It also collects evidence, signs the evidence when the run ends, and lets an operator import and investigate the signed record in a web console.
+Guardrail discovers and enrolls Linux workloads, then applies the active profile to covered executable, file, network, and device operations from the workload and its descendants. The collector reports live outcomes, signs periodic checkpoints during eligible recordings, and seals a final receipt when recording ends. The console verifies this evidence and links it to incidents and workload context.
 
 This guide follows a customer-support agent through the system. The agent runs under a dedicated Linux account. It may call an approved HTTPS service. An explicit file rule protects `/srv/app/.env`, and the egress policy restricts where the agent can send labeled customer data. A reviewer later opens the signed record and checks the policy and the kernel’s decision. The paths, IDs, and addresses below are examples.
 
@@ -15,6 +15,9 @@ This guide follows a customer-support agent through the system. The agent runs u
 | [Inside the Linux kernel](#inside-the-linux-kernel) | How eBPF reads fields, makes a decision, and publishes an event |
 | [Security features](#security-features) | The purpose, APIs, state, examples, and limits of each feature |
 | [From signed file to PostgreSQL and the browser](#from-signed-file-to-postgresql-and-the-browser) | Import, verification, storage, search, and review |
+| [Assignments, promotion, and emergency controls](#assignments-promotion-and-emergency-controls) | How distinct workload profiles, staged rollout, exceptions, and quarantine work |
+| [Live evidence and integrations](#live-evidence-and-integrations) | How checkpoints, live signals, incident grouping, and exports fit together |
+| [Fleet administration and delivery health](#fleet-administration-and-delivery-health) | How access, audit, pagination, and collector health work |
 | [Operations and failure behavior](#operations-and-failure-behavior) | Limits, shutdown, rollout, and what still needs live testing |
 | [Kernel and library call reference](#kernel-and-library-call-reference) | Exact hooks, library symbols, return values, and the kernel-to-Go handoff |
 
@@ -27,9 +30,11 @@ This guide follows a customer-support agent through the system. The agent runs u
 | Agent, tool, or MCP service | Linux user space | Does work and optionally reports structured application evidence |
 | eBPF programs and maps | Linux kernel | Select the workload policy, make covered decisions, and enqueue binary events |
 | Go loader and worker | Linux user space | Load hooks, enroll workloads, install map entries, read events, and seal receipts |
-| Receipt directory | Linux filesystem | Holds sealed JSON receipts and the collector signing keys |
+| Receipt directory and outbox | Linux filesystem | Hold signed checkpoints, final receipts, signing material, and private retry files |
 | React and Go control-plane API | Separate user-space services | Author policy, serve assigned revisions, show collector status, and verify imported receipts |
-| PostgreSQL | Separate service | Holds revisions, collector assignments and status, indexed receipt summaries, and exact imported bytes |
+| PostgreSQL | Separate service | Holds policy and fleet state, collector reports, signed evidence, incident groups, and integration delivery state |
+| HTTPS and AI / MCP gateway | Linux user space | Verifies configured hostnames and authorizes supported provider, model, server, tool, and SaaS requests |
+| Observability services | Bundled or external | Collect metrics, receive and forward telemetry, and open investigation dashboards |
 
 The console can run on macOS. The enforcement path runs on a supported Linux host or Linux guest. See the deployment commands and prerequisites for [Linux](README.md#build-and-run) and the [macOS console](README.md#run-directly-on-macos-without-docker).
 
@@ -49,9 +54,10 @@ flowchart LR
   Ring -->|"Go ring reader"| Collector
   Workload -->|"Explicit enrollment or optional application evidence"| Collector
   Collector -->|"Seal signed JSON"| Files["Local receipt directory"]
-  Files -->|"Operator or API client imports sealed receipt"| API
-  Other -->|"Seal receipts on Host B"| FilesB["Host B receipt directory"]
-  FilesB -->|"Operator or API client imports sealed receipt"| API
+  Files -->|"Managed retry outbox or manual import"| API
+  Collector -->|"Redacted live denials and Monitor counts"| API
+  API -->|"Metrics and incident exports"| Integrations["Bundled or external observability"]
+  Other -->|"Seal and deliver its own evidence"| API
 ```
 
 ```mermaid
@@ -63,7 +69,7 @@ sequenceDiagram
   participant W as Enrolled workload
   participant K as Linux eBPF hooks and maps
   participant F as Local signed receipt
-  O->>C: Save a profile with the workload UID and egress rules
+  O->>C: Save egress rules and enroll a UID on this collector
   C->>D: Store the revision and collector assignment
   L->>C: Fetch the assigned revision with collector credentials
   C-->>L: Return the profile and revision digest
@@ -73,9 +79,16 @@ sequenceDiagram
   K->>K: Match the caller's host UID
   K-->>W: Deny the connection
   K-->>L: Publish the denial through the ring
-  L->>L: Record evidence and wait for the recording to end
-  L->>F: Sign and publish the receipt
-  O->>C: Import the receipt file
+  opt Signed checkpoint during a running session
+    L->>F: Sign cumulative checkpoint with predecessor digest
+    L->>C: Deliver checkpoint if automatic delivery is enabled
+  end
+  L->>F: Sign the final receipt when recording ends
+  alt Automatic delivery enabled
+    L->>C: Upload from the private outbox
+  else Manual import
+    O->>C: Import the signed receipt
+  end
   C->>C: Verify the signature and event chain
   C->>D: Store the summary and exact file bytes
   O->>C: Review the kernel denial and its evidence
@@ -83,14 +96,14 @@ sequenceDiagram
   C-->>O: Show the verified report and offer the original download
 ```
 
-Linux enforcement uses local kernel state. A connected collector talks to the API for assigned profiles and status. A collector started with local policy files enforces those files. Both modes write receipts to local storage. A receipt enters PostgreSQL when an operator or client imports it through the API. [Collector startup](internal/daemon/run_linux.go) · [API routes](controlplane/main.go) · [Policy deployment](README.md#author-and-deploy-a-policy-profile)
+Linux enforcement uses local kernel state. A connected collector talks to the API for assigned profiles and status. A collector started with local policy files enforces those files. Both modes write receipts to local storage. A signed artifact enters PostgreSQL after verification of a manual import or an authenticated collector upload. [Collector startup](internal/daemon/run_linux.go) · [API routes](controlplane/main.go) · [Policy deployment](README.md#author-and-deploy-a-policy-profile)
 
 ## UI, registration, collector, and launcher
 
 | Piece | What it does | How it connects |
 | --- | --- | --- |
 | **UI** | The browser console where operators edit policies, check collector status, and review imported receipts | The UI sends requests to the Go control-plane API. Saving a revision makes it available to collectors assigned to that profile |
-| **Registration** | The step that establishes an identity or permission. The console registers a collector, while the Linux collector authorizes explicit workload enrollment | **Register collector** creates a credential for one collector and assigns it to a profile. The profile's `registration.json` supplies UID principals and egress permissions. An explicitly enrolled workload is authenticated through the collector's local Unix socket |
+| **Registration** | The step that establishes an identity or permission. The console registers a collector, while the Linux collector authorizes explicit workload enrollment | **Register collector** creates a credential for one collector and assigns it a default profile. Published workload assignments can select other profiles on the same collector. The profile's `registration.json` supplies UID principals and egress permissions. An explicitly enrolled workload is authenticated through the collector's local Unix socket |
 | **Collector** | The long-running `agent-guardrail` process on a Linux host. It loads eBPF, applies policy, and records live observations | It fetches the assigned profile or reads root-owned local files, applies rules to the host kernel, and writes signed receipts locally. A connected collector reports its hostname and active revision. The control plane assigns a stable per-hostname number to each registration, displayed as `hostname-1`, `hostname-2`, and so on. The operator can set a separate display name. The collector ID identifies the credential and policy assignment |
 | **Launcher** | The optional `agent-guardrail -enroll-exec` command run as the workload's Linux account | It connects to the local collector socket, waits for the collector to enroll its PID, then replaces itself with the workload in the same PID. This covers the workload and its children |
 
@@ -111,7 +124,7 @@ For **every process under UID `501`**, select the host’s collector under **Wor
 
 For **one workload and its children**, leave its UID out of automatic monitoring if you want to avoid covering unrelated processes under that account. Authorize the UID in **Network egress** or in local `registration.json`. Start the collector and then start the workload through the launcher. The collector checks the launcher's actual Linux PID and UID and installs the policy before returning a successful enrollment response.
 
-On a **fresh Linux host**, the collector must be started once in either mode. For live UI management, register the collector, use its credential to start it, and wait for **Active revision** to match **Latest revision**. For local-file operation, start the collector with the local policies. The UI can still review sealed receipts from that host after import. [Fresh-host setup](README.md#build-and-run) · [Collector registration](README.md#connect-a-linux-collector-to-the-console) · [Launcher implementation](internal/registration/launch_linux.go)
+On a **fresh Linux host**, the collector must be started once in either mode. For live UI management, register the collector, use its credential to start it, and wait for **Active revision** to match **Latest revision**. For local-file operation, start the collector with the local policies. Use the signed Linux package and `guardrail enroll` for packaged startup, or use the manual command for an unpackaged deployment. The UI can review signed artifacts imported from local-file collectors. [Fresh-host setup](README.md#build-and-run) · [Collector registration](README.md#connect-a-linux-collector-to-the-console) · [Launcher implementation](internal/registration/launch_linux.go)
 
 ## Policy and enrollment
 
@@ -403,6 +416,8 @@ The console uses the names below. Runtime configuration and evidence metadata us
 
 **APIs and extracted fields.** `lsm/file_open` checks the resolved file’s inode and filesystem device against default and explicit rules and can inspect up to 32 ancestor directories. `bpf_d_path` attempts to produce an audit path when supported by the hook and recording context, with basename fallback. The displayed path can therefore be less detailed than the information used for the decision. `lsm/file_permission` and `lsm/mmap_file` recheck covered descriptor I/O and mappings. `fexit/vfs_read` and `fexit/vfs_write` record positive transfer lengths on covered calls.
 
+**Operation rules.** Use `deny_operations` to select read, write, create, delete, rename, or link. The file hooks recheck reads, writes, truncation, and shared writable mappings where applicable. Creation and deletion use inode hooks. Rename checks source and destination, and replacing a destination also checks Delete. Hard-link creation checks source and destination. Symlink creation checks the new link path. Directory rules follow the ancestor walk within a mount, with conservative denial for operation rules beyond that walk. [Operation rules and examples](README.md#make-a-workload-directory-read-only)
+
 **Memory and behavior.** The Go sensitivity loader resolves an operator path to a device and inode, pins the object with an open descriptor, and installs typed rules into the active sensitivity snapshot. A file-identity rule follows the same object across hard links and renames. A replacement file at the same path has a new identity. Change and reload the relevant sensitivity policy for that replacement unless a protected directory already covers it. Reload the policy or restart the collector after rotating a default key. Turning off File protection pauses the file gate and file observations while leaving Sensitive data egress independent.
 
 **Example.** The following explicit rule denies the enrolled agent’s open of `/srv/app/.env` with `EPERM`. The receipt can report `protected_file`. The rule follows the same inode across renames.
@@ -427,7 +442,21 @@ Enter this under **Policies → File protection → File protection JSON**. Use 
 
 **Memory and decision.** Go writes the resolved addresses into `allowed_egress` under the enrollment's policy ID and uses a separate map for the optional protocol and port list. An automatic UID with no principal has an empty non-loopback allowlist. For live explicit enrollments, the hook also consults a revision snapshot that intersects current operator grants with the enrollment's original requested addresses and DNS snapshot. A changed automatic UID grant stages a new recording and policy ID while the UID membership can remain active. The egress switch pauses these decisions on covered connections and sends. Sensitive data egress still consults receiver labels independently.
 
+**Destination rules and DNS.** Profiles can add explicit IPv4 or IPv6 address and CIDR denies, and per-destination TCP or UDP rules with a single port or inclusive range. A matching deny wins. Kubernetes Service destinations use the observed ClusterIP or ready, non-terminating headless endpoints. Managed collectors watch Services and EndpointSlices and reconcile changes, with periodic refresh as a fallback. Optional DNS visibility records supported libc resolver calls and bounded UDP DNS questions and answers. A correlated name in a connection event describes earlier resolver activity. Verified HTTPS hostname authorization uses the gateway. [Network configuration and coverage](README.md#configure-ip-ranges-destination-denies-and-dns-visibility)
+
 **Example.** A test profile permits TCP port `18080` on loopback. A connect to `127.0.0.1:18080` passes the configured checks. A connect to `127.0.0.1:18081` fails the service rule even though it uses the same address. The corresponding receipt event can report `egress_service_allowlist`. The hook checks IP address and port. Several domains or applications can share that endpoint. [DNS resolver](internal/policy/resolve.go) · [Map installation](internal/kernel/policy_linux.go) · [Network hooks](bpf/guardrail.bpf.c) · [Send hook](bpf/sensitivity.bpf.h)
+
+### Executable allowlists
+
+The `bprm_check_security` BPF LSM hook checks the executable identity selected by Linux against the enrollment’s active profile. At load time the collector resolves operator-approved paths and verifies the host file before installing identity in the policy maps. Optional digest-pinned rules retain content verification. Explicit block rules take precedence over allow rules. With both lists empty, **Allow unless blocked** permits covered execs and **Block unless allowed** denies them in Enforce mode. Monitor records would-deny decisions. Attached interpreter-based workloads are still subject to checks on subsequent execs, while the exec hook covers the interpreter executable and does not validate code loaded in an existing interpreter. [Kernel exec hook](bpf/executable.bpf.h) · [Configuration](README.md#executable-allowlists)
+
+### HTTPS egress and AI/MCP gateways
+
+An ordinary hostname egress grant resolves to IP addresses. The HTTPS egress gateway can verify the upstream hostname against TLS while connecting to a configured origin. Configure enforcing egress so the workload reaches the gateway and direct upstream paths are denied.
+
+The AI and MCP gateway adds authorization at the application request boundary. The enrolled root requests a short-lived proof through the collector socket. The gateway checks the client certificate URI SAN, and the collector validates the local gateway peer, the proof, and the active enrollment before applying that workload’s profile. The gateway compares exact provider and model IDs, MCP server and tool names, or supported Jira and Confluence actions. The gateway holds its configured upstream credential and sends approved requests under that upstream identity.
+
+Gateway decisions carry the workload identity, applied revision, target, operation, and outcome in signed evidence. Body recording requires both listener and profile opt-in. The gateway requires active receipt capture. Monitor permits supported unmatched calls and records would-deny decisions. Off closes access for the profile. [Gateway setup](README.md#manage-ai-and-mcp-gateway-access) · [Gateway implementation](cmd/guardrail-egress-gateway)
 
 <a name="layer-4-tls-audit-and-redaction"></a>
 
@@ -658,7 +687,13 @@ An identical retry returns HTTP 200. Importing a signed file with the same recei
 | `console_receipts` | Receipt ID, completion time, JSONB summary | Search and paginate the evidence archive without reading full receipts |
 | `console_receipt_bodies` | Receipt ID foreign key, original `bytea` payload, SHA-256 of original bytes | Preserve the signed artifact byte for byte |
 | `console_policies` | Profile name and revision as the compound key, saved time, SHA-256, canonical bundle bytes | Keep revision history and export repeatable deployment files |
-| `console_collectors` | Collector ID, token SHA-256, assigned profile, last check-in, active revision, and last error | Authenticate policy polling and track per-host rollout |
+| `console_collectors` | Collector identity, credential digest, host group, default profile, acknowledged revisions, host report, and delivery health | Authenticate polling and track applied state and fleet health |
+| `console_host_groups`, `console_users`, `console_fleet_roles`, `console_audit` | Group membership, named user credential digests, per-group roles, and attributed changes | Scope operator access and audit mutations |
+| `console_checkpoint_links`, `console_checkpoint_heads` | Recording identity, signed predecessor links, and verified head | Track cumulative evidence and gaps in delivery |
+| `console_incident_groups`, `console_incident_contributions` | Group identity and per-recording contribution | Aggregate verified policy decisions and findings without double-counting snapshots |
+| `console_monitor_batches`, `console_live_denials`, `console_trace_spans` | Recent preview counts, redacted denials, and correlated application spans | Investigate activity during a recording |
+| `console_scoped_exceptions`, `console_quarantines` | Target identity, request and approval or release reasons, and reported state | Record emergency controls and reconcile them with the collector |
+| `console_incident_exports`, `console_integration_links` | Export progress and configured dashboard URL templates | Retry delivery and link investigators to connected tools |
 
 The API stores the completion time and receipt ID in a descending index. It reads 30 summaries per page using those fields as a cursor. Search covers receipt and enrollment metadata, including policy or session ID, container ID, operating mode, and signer. It does not search raw application payloads. The API holds parsed data in memory while handling a request and uses a PostgreSQL connection pool capped at 12 connections per process. The **React page** keeps the active token and page state in browser memory. The current UI sends its API requests through its same-origin reverse proxy. [Database and pagination](controlplane/store.go) · [React API client](ui/src/main.jsx) · [Console proxy](ui/nginx.conf)
 
@@ -677,7 +712,7 @@ The Linux collector uses one JSON request and response per Unix socket connectio
 
 ### Console HTTP API reference
 
-Console requests use reader or operator bearer tokens. Readers view or download saved data. Operators can also import receipts, save revisions, and manage collector credentials. Collector policy and status endpoints use a bearer token scoped to the collector ID. These credentials operate within one configured administrative trust domain. [Routes and authorization](controlplane/main.go)
+Console requests accept bootstrap tokens or named user bearer credentials. The API resolves the user’s role for the collector’s host group and checks every affected group for shared profile mutations. Fleet administration is available to the configured global operator. Collector policy and status endpoints use a bearer token scoped to the collector ID. These credentials operate within one configured administrative trust domain. [Routes and authorization](controlplane/main.go)
 
 | Method and path | Role | What it does |
 | --- | --- | --- |
@@ -692,14 +727,23 @@ Console requests use reader or operator bearer tokens. Readers view or download 
 | `GET /api/policies/{name}` | Reader or operator | Open the latest revision or use `revision` to select an earlier one |
 | `GET /api/policies/{name}/{artifact}` | Reader or operator | Download the chosen revision’s profile or component file |
 | `PUT /api/policies/{name}?base={revision}` | Operator | Validate the bundle and save a new revision if the editor has the current base. Use base `0` to create a profile |
-| `GET /api/collectors` | Reader or operator | List collector assignments, online status, latest and active revisions, and last apply error |
-| `POST /api/collectors` | Operator | Register a collector against a saved profile and return its one-time credential |
-| `DELETE /api/collectors/{id}` | Operator | Revoke the credential for subsequent requests |
+| `GET /api/collectors` | Scoped viewer | Search and page through collectors within the caller’s scope and inspect rollout and delivery health |
+| `POST /api/collectors` | Global operator | Register a collector against a default profile and return its one-time credential |
+| `DELETE /api/collectors/{id}` | Global operator | Revoke the credential for subsequent requests |
 | `PUT /api/collectors/{id}/monitor-uids` | Operator | Replace or clear one collector’s UID list using its base UID revision |
 | `GET /api/collector/{id}/policy` | Assigned collector | Fetch the assigned profile and the collector’s UID list, or receive HTTP 304 for an unchanged ETag |
-| `POST /api/collector/{id}/status` | Assigned collector | Report active revision and optional error and update the check-in time |
+| `POST /api/collector/{id}/status` | Assigned collector | Report applied state, host coverage, delivery health, and errors |
+| `GET /api/collector/{id}/workload-profiles` | Assigned collector | Fetch the published assignments and desired profile revisions and digests |
+| `POST /api/collector/{id}/receipts` | Assigned collector | Upload an original signed artifact for key and chain verification |
+| `POST /api/collector/{id}/monitor`, `PUT /api/collector/{id}/live-denials` | Assigned collector | Upload current would-deny counts and a separate redacted denial feed |
+| `GET /api/monitor`, `GET /api/live-denials` | Scoped viewer | Read recent Monitor impact and confirmed live denials |
+| `GET /api/policies/{name}/rollout` | Scoped viewer | Inspect rollout progress and page through affected collectors |
+| `POST /api/policies/{name}/rollout/{action}` | Scoped operator | Promote or roll back a revision |
+| `GET /api/incidents`, `GET /api/incidents/{id}/traces` | Scoped viewer | Search grouped incidents and view matching trace context |
+| `GET /api/fleet`, `GET /api/audit` | Authorized console user | Read permitted fleet membership and audit entries |
+| `GET /api/integrations` | Global console access | View configured integration and delivery state |
 
-The local socket authenticates Linux peers. The policy API stores the requested revision, and the Linux collector installs the active kernel state. The status API does not carry incident data. Operators import sealed files through the receipt API. [Socket interface](internal/registration/server_linux.go) · [Policy API](controlplane/policies.go) · [Collector API](controlplane/collectors.go)
+The local socket authenticates Linux peers. The policy API stores the requested revision, and the Linux collector installs the active kernel state. The collector reports status separately from signed artifact delivery and live telemetry. The original signed bytes are available through the verified receipt download API. [Socket interface](internal/registration/server_linux.go) · [Policy API](controlplane/policies.go) · [Collector API](controlplane/collectors.go)
 
 ### Walk through one run
 
@@ -716,6 +760,52 @@ The local socket authenticates Linux peers. The policy API stores the requested 
 
 The network policy fingerprint in the report covers the enforcement mode, resolved addresses, and allowed TCP or UDP services. It does not represent the full console revision, all machine configuration, filesystem identities, or GPU rules. A project release signature verifies software provenance. A receipt signature verifies one evidence artifact. They use different keys and workflows. [Repeatable Linux incident](README.md#run-the-signed-network-incident-demo-on-linux) · [Coverage in the signed report](internal/receipt/layer8.go) · [Release verification](deploy/verify-release.sh)
 
+## Assignments, promotion, and emergency controls
+
+**Workload identity.** The Linux collector can detect an agent using executable and launcher identity, supported model file opens, AI-provider DNS lookups through glibc, and accepted SDK or authenticated MCP evidence. Inventory shows the root PID, detection reasons, and coverage. Recognized executable signatures can trigger automatic enrollment. A workload detected through model or DNS activity alone may need explicit enrollment. PID and UID enrollment are scoped to a collector. [Discovery](internal/registration/discovery_linux.go) · [Signature catalog](internal/registration/agent_signatures_linux.go)
+
+**Profile selection.** A collector has one default profile and can stage separate profiles for verified discovery enrollments, persistent executable identities, systemd units, and Kubernetes workload selectors. Process-tree assignments use an enrollment ID, which prevents reassignment to a recycled PID. A persistent native executable match uses its verified path and binary fingerprint, with an explicit option for root-controlled replacements at that path. Kubernetes tries an exact Pod assignment first, then a supported Deployment or StatefulSet identity, then label selectors. Namespace and Pod labels are ANDed when both appear. Among matching label selectors, the most specific wins, followed by canonical selector text order for ties. The Helm deployment provides the collector and Kubernetes configuration for supported runtimes. The OCI hook can hold container startup until enrollment succeeds. [Workload profiles](DESIGN.md#full-workload-profile-assignment) · [Kubernetes controller assignments](README.md#assign-a-profile-to-a-kubernetes-controller) · [Kubernetes label selectors](README.md#target-a-profile-by-namespace-and-pod-labels)
+
+**Policy review.** Monitor evaluates the active rules and records would-deny events. Suggestions use verified receipt evidence to draft changes for review. They do not publish changes. TLS audit and runtime findings remain observational. From Git, CI validates and stages a candidate, and the control plane records Git provenance, reusable rules, and external list digests. Operators review and release the revision through the same rollout path used for console edits. Collectors do not need repository access. [Monitor mode](README.md#preview-policy-impact-with-monitor-mode) · [Suggestions](README.md#draft-allowlists-from-a-signed-receipt) · [Policy as code](README.md#policy-as-code)
+
+```mermaid
+sequenceDiagram
+  actor O as Operator
+  participant A as Control plane
+  participant C as Selected canary collectors
+  participant F as Rest of assigned fleet
+  O->>A: Review candidate and affected workloads
+  O->>A: Deploy canary
+  C->>A: Poll and receive candidate revision
+  C->>C: Validate and apply policy
+  C->>A: Report applied revision or error
+  O->>A: Review acknowledgements and evidence
+  alt All canary collectors acknowledged and operator promotes
+    O->>A: Promote the revision
+    F->>A: Poll and receive released revision
+  else Operator rolls back the canary
+    O->>A: Publish previous bytes as a new revision
+    C->>A: Poll and receive rollback revision
+  end
+```
+
+**Exceptions and quarantine.** The exception manifest carries an approved workload and exact target, with an expiry checked in the kernel. A grant can cover file I/O for one existing inode, a specific IP/protocol/port, or that tuple with approved sensitivity labels. Approval and installation are separately tracked. Quarantine freezes an eligible managed systemd cgroup. Release requires verification of the cgroup identity and the installed enforcement state. Optional enforcement continuity uses pinned links and maps, plus private recovery state keyed to the collector. It requires a dedicated cgroup v2 configuration and preserves enforcement for eligible services during an in-place restart or upgrade. Audit capture or upload can pause during a handoff. [Exceptions](README.md#temporary-scoped-exceptions) · [Quarantine](README.md#quarantine-a-managed-systemd-workload) · [Continuity](README.md#keep-systemd-workload-enforcement-active-during-collector-replacement)
+
+## Live evidence and integrations
+
+1. **Live signals.** Managed collectors deliver redacted kernel denials and Monitor would-deny counts while a recording is open. These views have a rolling 15-minute window and can update before a signed artifact is available.
+2. **Signed checkpoints.** The first eligible checkpoint can seal after a minute. Later checkpoints require new evidence or changed coverage counters. Each checkpoint records the predecessor digest and the still-open recording identity. Verification advances the stored head only through a continuous chain. The final receipt seals separately.
+3. **Delivery and grouping.** The collector retries from a private local outbox. For managed upload, the API authenticates the collector and verifies its bound public key. Incident groups use workload, rule, and outcome. Each recording contributes its newest verified evidence, so cumulative snapshots and retries do not inflate counts. Groups expose first seen, last seen, count, and signed samples.
+4. **Trace context and external tools.** Private OTLP intake can correlate spans using an explicit Guardrail workload ID or standard host and process or Kubernetes metadata when the match is unambiguous. The console displays these spans as application context alongside signed evidence. The bundled Prometheus, Grafana, OpenTelemetry Collector, and Loki can run with Guardrail. Customer URLs open investigations, and separately configured endpoints handle Prometheus scraping, OTLP logs, signed OCSF, or Kubernetes OpenReports. OpenReports targets the signed Pod UID and can optionally create Kubernetes Events.
+
+[Checkpoint verification](README.md#investigate-a-running-workload) · [Integration setup and verification](README.md#incident-groups-and-integrations)
+
+## Fleet administration and delivery health
+
+Each collector belongs to one host group. Named users sign in with a one-time-issued credential whose digest is stored in PostgreSQL. The API enforces Viewer, Operator, and Approver access by group. Profile writes require the Operator role across affected groups. Policy, rollout, emergency, and fleet mutations store actor and scope in the audit trail as part of the mutation. Approvers must be distinct from requesters. SSO and credential rotation are deferred.
+
+Fleet inventory, collector membership, and rollout views use server-side search and pagination. Rollout promotion checks the entire canary cohort. Collector status carries outbox depth, oldest pending time, and the available kernel and recorder loss counters. The console keeps unavailable samples distinct from zero and displays check-in or report time so operators can assess freshness. Reconnect jitter and retry backoff spread receipt delivery. [Benchmark methodology and results](docs/fleet-scale.md) · [Fleet implementation](controlplane/fleet.go) · [Collector delivery health](internal/deployment/delivery_health.go)
+
 ## Operations and failure behavior
 
 ### Production deployment boundaries
@@ -727,7 +817,8 @@ The network policy fingerprint in the report covers the enforcement mode, resolv
 | Containment | Managed enrollment uses a dedicated cgroup. The worker can use the retained `cgroup.kill` handle for configured response paths. Host administrators and the Linux kernel remain in the trust boundary |
 | Software supply chain | The version-tag workflow publishes signed Linux release artifacts and build provenance. The supplied Kyverno rule verifies the project image from the expected source when installed |
 | Console service | The Compose deployment separates React, Go API, and PostgreSQL. A shared deployment needs HTTPS at its ingress, protected tokens, backups, and retention suited to its evidence |
-| Policy lifecycle | A connected collector fetches revisions and reports applied status. Roll back by saving the earlier settings as a new revision. Local-file deployment uses export, installation, and restart |
+| Policy lifecycle | A connected collector fetches revisions and reports applied status. Canary promotion and rollback update the targeted rollout. Rollback publishes the previous policy as a new revision. Local-file deployment uses export, installation, and restart |
+| Installation and diagnostics | Verify signed Linux packages and release artifacts, enroll with `guardrail enroll`, and inspect host capabilities with `guardrail doctor` or the collector’s coverage report. See the [support matrix](deploy/packages/SUPPORT.md) for tested platforms and upgrades |
 | Optional features | TLS audit depends on OpenSSL probe visibility. Accelerator observations depend on real devices and supported library symbols. Several runtime findings scenarios need application instrumentation |
 
 [Systemd service](deploy/agent-guardrail.service) · [Loader and worker](internal/daemon/supervisor_linux.go) · [Restricted worker handles](internal/kernel/worker_linux.go) · [Compose deployment](compose.console.yaml) · [Enterprise hardening](DESIGN.md#4-self-protection--enterprise-hardening)
@@ -745,7 +836,8 @@ The network policy fingerprint in the report covers the enforcement mode, resolv
 | A process cannot inherit a standalone policy entry | The kernel attempts quarantine and increments a tracking-failure counter when available. The worker can attempt containment |
 | A receipt has more observations or findings than the recorder can buffer | Recorder drops or omitted findings are recorded separately from kernel drops |
 | Graceful shutdown or root exit closes the recording | The daemon drains and seals the available timeline and can mark an incomplete drain. An abrupt stop can lose in-memory evidence |
-| The collector or hooks stop unexpectedly | Existing managed workloads can require re-enrollment or Pod recreation after recovery. A previously running console does not establish active enforcement |
+| The collector or hooks stop unexpectedly | Optional pinned continuity can preserve eligible systemd enforcement across restart or replacement. Otherwise workloads can require re-enrollment or Pod recreation. The UI reports the last known state separately from a new verification |
+| Upload is unavailable or acknowledgement is lost | The local private outbox retries delivery. The API deduplicates signed artifacts and reports missing checkpoint predecessors until the chain is complete |
 | A receipt fails verification | The API refuses to index or render it as verified |
 | A reviewer sees a valid signature and no reported loss | The signature establishes integrity of the signed content. Coverage still depends on the hooks, workload, time window, and configured adapters |
 

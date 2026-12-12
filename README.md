@@ -1,6 +1,19 @@
 # AI eBPF Runtime Guardrail
 
-The Go daemon enrolls an agent over a group-restricted Unix socket. A root-managed authorization policy binds kernel-authenticated UIDs to approved destinations. Linux BPF LSM checks new IPv4 and IPv6 connections against per-registration allowlists, blocks access to protected private keys and configured paths, and applies sensitivity controls to covered sends. A process-tracking failure quarantines the known tracked tree and triggers termination of the enrollment root. OpenSSL probes audit individual TLS writes and log redacted secret-pattern labels and HTTP methods.
+Guardrail discovers, monitors, and enforces policy for AI workloads on Linux hosts and Kubernetes nodes. A Linux collector loads eBPF hooks, applies policy to enrolled workloads and their descendants, and signs execution evidence. The React console and Go API manage policy, deployments, fleet access, and investigations. A collector can use local policy files or receive live revisions from the control plane.
+
+## Implemented features
+
+| Area | What operators can do |
+| --- | --- |
+| Workload discovery and enrollment | See why AI agents were detected and whether they are covered. Enroll a host UID, a running PID and its descendants, a systemd service, or a Kubernetes workload. Pick the optional launcher or OCI hook when policy must be active before the workload starts. [Discovery](#automatically-discover-ai-agent-process-trees) · [Linux enrollment](#enroll-a-running-process-by-pid) · [Kubernetes](#enroll-kubernetes-pods-without-an-application-sdk) |
+| Workload profiles and rollout | Assign distinct full profiles on one collector. Preserve assignments using verified executable identity, a systemd unit, or supported Kubernetes selectors. Edit or clear policy sections, preview would-deny activity, draft rules from evidence, stage Git-managed changes, deploy a canary, promote, or roll back. [Assignments](#assign-a-full-policy-profile-to-a-workload) · [Monitor](#preview-policy-impact-with-monitor-mode) · [Suggestions](#draft-allowlists-from-a-signed-receipt) · [Rollout](#safer-policy-rollout) · [Policy as code](#policy-as-code) |
+| Enforcement | Control executable launches and individual file operations. Restrict egress by IPv4 or IPv6 range, protocol, port, or Kubernetes Service. Review resolver activity and use the HTTPS gateway when authorization must distinguish hostnames on a shared IP. Sensitivity labels restrict where covered workloads can send data. [Executables](#executable-allowlists) · [File operations](#make-a-workload-directory-read-only) · [Network rules](#configure-ip-ranges-destination-denies-and-dns-visibility) · [HTTPS gateway](#verify-https-hostnames-with-the-egress-gateway) · [Sensitive data](#sensitive-data-egress) · [Accelerator access](#accelerator-access) |
+| AI APIs and emergency controls | Govern model providers and models, HTTP MCP servers and tools, and supported Jira and Confluence actions. Request narrowly scoped, time-limited exceptions with approval. Quarantine an eligible systemd workload and verify collector recovery. [AI and MCP gateway](#manage-ai-and-mcp-gateway-access) · [Exceptions](#temporary-scoped-exceptions) · [Quarantine](#quarantine-a-managed-systemd-workload) · [Continuity](#keep-systemd-workload-enforcement-active-during-collector-replacement) |
+| Evidence and integrations | Investigate live denials and would-deny activity, signed checkpoints and final receipts, TLS audit, and runtime findings. Group repeated decisions, correlate workload traces, and use bundled observability or customer-managed destinations. [Running workloads](#investigate-a-running-workload) · [Incidents and integrations](#incident-groups-and-integrations) · [TLS audit](#add-custom-tls-audit-patterns) · [Runtime findings](#runtime-findings) |
+| Installation and fleet operations | Verify signed packages, enroll collectors, run `guardrail doctor`, and inspect host coverage. Manage host groups, named users, fleet roles, and the audit trail. Search the fleet and review queued receipts and reported event loss. [Linux packages](#install-and-enroll-a-linux-collector) · [Fleet administration](#fleet-and-team-administration) · [Fleet scale](#fleet-scale-and-delivery-health) |
+
+The [architecture](DESIGN.md) explains how these features fit together. The [detailed design](DETALIED-DESIGN.md) describes the interfaces and failure behavior. The [support matrix](deploy/packages/SUPPORT.md) lists verified host and runtime configurations.
 
 ## Layout
 
@@ -207,7 +220,7 @@ The signed receipt shows the selected binding under **Policy & coverage**. File 
 
 In **Policies**, edit an existing profile and select **Review changes**. The preview lists affected collectors and the workloads they currently report. Select up to 32 online collectors and choose **Deploy canary**. The revision applies to that profile on the selected collectors, including workloads that use it through an assignment. A standard **Publish revision** deploys immediately to all assigned collectors.
 
-The **Policy rollout** panel shows applied, waiting, failed, and offline collectors. Review the signed receipt block count and recent Monitor mode would-deny count for the canary revision. Promotion requires acknowledgments from all selected collectors. **Promote to all collectors** then releases the revision to all assigned collectors, including those that connect later.
+The **Policy rollout** panel shows applied, waiting, failed, and offline collectors, with server-side search and pagination. Review the signed receipt block count and recent Monitor mode would-deny count for the canary revision. Promotion requires acknowledgments from all selected collectors, including any outside the current page. **Promote to all collectors** then releases the revision to all assigned collectors, including those that connect later.
 
 **Roll back** publishes the previous policy bytes as a new revision. During a canary, only selected collectors receive the rollback. After promotion, the rollback becomes the released revision for all affected collectors. Offline collectors receive their desired revision on their next successful check-in.
 
@@ -317,7 +330,7 @@ Audit collection and receipt delivery can pause during an outage. A host reboot 
 
 Open **Workloads**, select a covered workload, and open **Exceptions**. For a manually enrolled process, use **Enroll workload → Enroll by PID → Exceptions** on its enrollment row. Choose the policy control, enter the exact target, and record a reason and duration between 1 and 1,440 minutes. The collector must report the workload as covered before creation. A grant can be revoked from the same view. Open **Settings → Collectors → Scoped exceptions** to review current and recent grants, including ones from ended workloads.
 
-An operator submits an exception request. The console administrator configures `GUARDRAIL_APPROVER_NAME` and a distinct `GUARDRAIL_APPROVER_TOKEN` of at least 32 characters on the control plane. The approver signs in with that token, opens **Settings → Collectors → Scoped exceptions**, and selects **Approve exception**. Requests await review for up to 24 hours. The grant duration starts at approval, and history shows the configured approver name and approval time. Previously installed grants keep their existing expiry.
+An operator submits the request. A different user with the **Approver** role for the collector’s host group opens **Settings → Collectors → Scoped exceptions** and selects **Approve exception**. A deployment can also configure a distinct bootstrap approver using `GUARDRAIL_APPROVER_NAME` and `GUARDRAIL_APPROVER_TOKEN` of at least 32 characters. Requests await review for up to 24 hours. The grant duration starts at approval, and history records the approver and approval time. Previously installed grants keep their existing expiry.
 
 | Control | Grant target |
 | --- | --- |
@@ -893,7 +906,7 @@ The verifier prints the linked kernel denial, its supporting application report,
 
 ## Standalone security console
 
-The React console, Go control-plane API, and PostgreSQL run as separate services. Linux collectors enforce policy and seal receipts locally. One console can manage multiple collectors and show incidents from multiple hosts, including hosts that enforce local policy files. Import completed receipts through the UI or the API. Add a trusted copy of each collector's `signing.pub` to the console trust directory before importing its receipts.
+The React console, Go control-plane API, and PostgreSQL run as separate services. Linux collectors enforce policy and seal receipts locally. One console can manage multiple collectors and show incidents from multiple hosts, including hosts that enforce local policy files. Import signed checkpoints and final receipts through the UI or API, or enable automatic delivery for a managed collector. Manual imports use a trusted copy of the collector’s `signing.pub` in the console trust directory. Automatic delivery verifies receipts with the public key bound to that collector’s credential. See [receipt delivery](#deliver-signed-receipts-automatically).
 
 ### Configure the console ports
 
@@ -925,7 +938,7 @@ A named user can have a different role in each host group. Administrators create
 
 ### Fleet scale and delivery health
 
-Use **Deployments** or **Settings → Collectors** to search the fleet and review queue depth, oldest pending receipt, and reported event loss. The policy rollout view also supports server-side collector search and pagination. See [fleet scale and delivery health](docs/fleet-scale.md) for field definitions, measured capacity, and the test commands.
+Use **Deployments** or **Settings → Collectors** to search the fleet and review queue depth, oldest pending receipt, and reported event loss. Read those values alongside the collector’s last check-in and sample time. A health report can be unreported or stale, and event loss can include kernel drops, tracking failures, and recorder drops. The policy rollout view also supports server-side collector search and pagination. See [fleet scale and delivery health](docs/fleet-scale.md) for field definitions, benchmark results, and test commands.
 
 ### Run with Docker Compose
 
