@@ -768,7 +768,7 @@ Operator verifies expected repository/workflow identity and provenance
 2. **Verify container deployments.** The tag workflow pushes the Linux amd64 image, signs its digest using GitHub OIDC, and publishes build provenance. Kyverno verifies the expected workflow identity and pins the project image to its digest at admission. [Admission policy](deploy/kubernetes/verify-image.yaml)
 3. **Minimize the runtime image and writable surface.** The container packages the release binary and worker account in a slim runtime image. Host filesystem access and writable mounts depend on the node deployment. [Image definition](deploy/Dockerfile)
 
-**Coverage boundary.** The release workflow runs on version tags. The admission policy must be installed in the target cluster and applies to images from this project's configured repository. Runtime receipt signatures are separate from release signatures and use the daemon's trusted public key for verification.
+**Coverage boundary.** The release workflow starts through manual dispatch and signs artifacts from the selected version tag. The admission policy must be installed in the target cluster and applies to images from this project's configured repository. Runtime receipt signatures are separate from release signatures and use the daemon's trusted public key for verification.
 
 ## 5. Security Boundaries and Failure Modes
 
