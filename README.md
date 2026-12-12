@@ -949,10 +949,10 @@ export GUARDRAIL_TRUSTED_KEYS_PATH=/absolute/path/to/public-keys
 export GUARDRAIL_DB_PASSWORD="$(openssl rand -hex 32)"
 export GUARDRAIL_READER_TOKEN="$(openssl rand -hex 32)"
 export GUARDRAIL_OPERATOR_TOKEN="$(openssl rand -hex 32)"
-docker compose -f compose.console.yaml up --build
+make console-up
 ```
 
-Open `http://127.0.0.1:5173` or use the UI port you set in `.env`. Sign in with the operator token to import a completed receipt. Save the initial secrets in your deployment secret store. The Compose database initializes its password when its data volume is empty. Restarting an existing deployment requires the configured database password.
+Open `http://127.0.0.1:5173` or use the UI port you set in `.env`. Sign in with the operator token. **Incidents → Investigate in connected tools** includes the bundled Grafana, Observability, and SIEM links automatically. Save the initial secrets in your deployment secret store. The Compose database initializes its password when its data volume is empty. Restarting an existing deployment requires the configured database password.
 
 ```sh
 curl --fail-with-body \
@@ -1127,7 +1127,7 @@ The console counts verified policy blocks, would-deny decisions, and runtime fin
 
 ##### Install the bundled observability stack
 
-After configuring the console’s database, operator and reader tokens, and trusted receipt keys as described in the console setup, start Guardrail with its observability bundle:
+The standard [Docker Compose launch](#run-with-docker-compose) includes the observability bundle. You can also run the launcher directly:
 
 ```sh
 ./deploy/console/observability/start.sh
@@ -1137,7 +1137,9 @@ The bundle includes Prometheus, Grafana, OpenTelemetry Collector, and Loki. Guar
 
 Open the bundled Grafana dashboards from a signed-in Guardrail console. Guardrail opens a short-lived Grafana viewer session and proxies dashboard requests through `/dashboards/`. For an HTTPS deployment, set `GUARDRAIL_BUNDLED_GRAFANA_URL` to the public console origin followed by `/dashboards/`. Customer-managed dashboard links use the customer’s existing login. Prometheus, Loki, and the bundled OCSF listener stay on the internal Docker network. The OTLP/HTTP receiver binds to loopback on port `4318` by default. The launcher requires Docker Compose and OpenSSL with Ed25519 support. On macOS it uses Homebrew OpenSSL 3 when available. Keep the private state directory and the Compose volumes to preserve credentials and data across restarts. Prometheus and Loki retain 15 days by default.
 
-You can also run the base console with your existing tools. The editable URLs in **Settings → Integrations → Investigation links** open browser dashboards. The delivery endpoints in the table below send records or expose metrics. Configure both when operators need investigation links and data delivery. The bundled defaults can be overridden in the UI, including clearing an individual link.
+Keep the bundle running when you connect customer tools. Set `GUARDRAIL_OTLP_ENDPOINT` or `GUARDRAIL_OCSF_ENDPOINT` in `.env` or the launch environment to send that export to a customer endpoint. Each unset endpoint uses the bundled receiver. This changes delivery for that integration. The bundled dashboard links remain available, and a bundled dashboard may have no new data if its input is routed to a customer endpoint.
+
+Set customer dashboard URLs in **Settings → Integrations → Investigation links**. These browser links can use bundled and customer destinations together. The delivery endpoints below configure where records go. A console deployment that uses only customer tools can start with `docker compose -f compose.console.yaml up --build`.
 
 Configure delivery on the control plane, then open **Settings → Integrations** to check pending groups, retry errors, and last successful delivery. An operator can pause and resume any configured integration. Pending push exports stay queued while paused. An operator can save Grafana, observability, and SIEM links from this screen. Link query values support `{incident_id}`, `{collector_id}`, `{workload_id}`, `{rule}`, `{from_ms}`, and `{to_ms}`. For example, use `https://grafana.example.com/d/guardrail-incidents?from={from_ms}&to={to_ms}`. Set `GUARDRAIL_INCIDENT_CONSOLE_URL` to the public HTTPS console URL to include go-back links in exports.
 
@@ -1148,7 +1150,7 @@ Configure delivery on the control plane, then open **Settings → Integrations**
 | OCSF | Set `GUARDRAIL_OCSF_ENDPOINT` to an HTTPS ingestion endpoint that accepts one OCSF 1.9 Detection Finding JSON document per POST. Use `finding_info.uid` as the group key and `metadata.uid` to deduplicate retries. |
 | Kubernetes OpenReports | Install the [OpenReports CRD](https://openreports.io/docs/api/) in the target cluster. Set `GUARDRAIL_OPENREPORTS_ENDPOINT` to the Kubernetes HTTPS API origin, `GUARDRAIL_OPENREPORTS_TOKEN_FILE` to the service account bearer token file, and `GUARDRAIL_OPENREPORTS_COLLECTORS` and `GUARDRAIL_OPENREPORTS_NAMESPACES` to space-separated values for that cluster. The service account needs `create` and `patch` access to `reports.openreports.io` in those namespaces. Use the cluster CA if it is outside the system trust store. Reports are attached to the signed Pod UID so Kubernetes can garbage-collect them when the Pod is removed. |
 
-For HTTPS push integrations, each prefix accepts `_TOKEN_FILE` and `_CA_FILE`. Mount these files read-only into the API container in a Compose override, readable by its service user. Outbound endpoints are set by the deployment administrator. Updates are asynchronous and retry from PostgreSQL. A destination can receive the same revision again if an acknowledgement is lost. Each export carries a group ID and revision. Payloads omit commands, file paths, destination addresses, and application payloads. Prometheus exposes bounded outcome and health labels. The signed occurrence metric is a gauge because a final receipt can lower a count.
+For HTTPS push integrations, each prefix accepts `_TOKEN_FILE` and `_CA_FILE`. Mount these files read-only into the API container in a Compose override, readable by its service user. Pass that file to the default launcher with `GUARDRAIL_COMPOSE_OVERRIDE=/absolute/path/to/customer.compose.yaml make console-up`. Customer HTTPS endpoints use the system trust store unless a private CA is configured. Outbound endpoints are set by the deployment administrator. Updates are asynchronous and retry from PostgreSQL. A destination can receive the same revision again if an acknowledgement is lost. Each export carries a group ID and revision. Payloads omit commands, file paths, destination addresses, and application payloads. Prometheus exposes bounded outcome and health labels. The signed occurrence metric is a gauge because a final receipt can lower a count.
 
 For Prometheus Operator, configure a `ServiceMonitor` matching your Guardrail metrics Service. Use a named HTTPS port, `path: /metrics`, and `authorization.credentials` pointing to a Secret in the ServiceMonitor namespace. Use the metrics token as the Secret value and set `tlsConfig` for your private CA where required. The base and bundled installers leave Kubernetes reporting opt-in. Set `GUARDRAIL_OPENREPORTS_EVENTS=true` to also publish a Kubernetes Event for each incident group when it first reaches the API. Grant `create` on `events.events.k8s.io` in the selected namespaces for this option.
 
