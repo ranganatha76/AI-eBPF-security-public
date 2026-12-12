@@ -294,6 +294,25 @@ Checks apply to exec attempts by enrolled workloads and their descendants. With 
 
 Use **Workloads → Protection → Executable allowlists** to look up rule IDs. In **Incidents → Evidence timeline**, filter for **Executable allowlists** to see a matching rule ID or the unmatched decision. **Monitor impact** groups recent would-deny checks for the feature. Build or upgrade the collector before publishing profiles with these rules.
 
+### Quarantine a managed systemd workload
+
+1. Open **Workloads → Managed services and Pods**, choose the collector, and open an enrolled systemd service with an applied workload profile.
+2. Choose **Quarantine workload**, enter a reason, and confirm. The collector freezes the service's dedicated cgroup v2 subtree. All tasks in that subtree pause, including children. Workloads in other service cgroups keep running.
+3. Open **Workloads → Quarantines** to review the audit and current status. The control plane records the request and release reasons, the authenticated operator's configured label, and the collector's first and latest confirmations. Set `GUARDRAIL_OPERATOR_NAME` on the control plane to choose the label. A shared operator credential identifies a shared operator account.
+4. On the workload details page or in the quarantine history, choose **Release quarantine** and enter a reason. The collector checks the same cgroup instance. If it lost the original enrollment during a restart, it verifies the original process identity and reinstalls that enrollment. It checks the live eBPF cgroup mapping and enforcement links before resuming the workload. Failed verification leaves the workload paused.
+
+A confirmed freeze stays in the kernel while the collector is down. On restart, the collector checks `cgroup.events` and a boot-specific cgroup identity before reporting it again. The UI shows the last confirmation separately while fresh verification is unavailable. Collector replacements must preserve the collector ID and its private state under `/var/lib/agent-guardrail/receipts/quarantine-<collector-id>`. The service's own lifecycle must also preserve the target cgroup for the workload to resume in place. A service stopped by systemd's existing `BindsTo` dependency may end its quarantine case when its original cgroup disappears.
+
+Quarantine applies to managed, non-root systemd services in dedicated cgroups under the collector's configured root. Use root-controlled, non-delegated cgroups. Keep the originally enrolled process alive for in-place recovery. A host reboot or cgroup replacement ends the old target's identity. [Linux cgroup v2 freezer semantics](https://docs.kernel.org/admin-guide/cgroup-v2.html#core-interface-files)
+
+### Keep systemd workload enforcement active during collector replacement
+
+Set `GUARDRAIL_PRESERVE_ENFORCEMENT=1` in the root collector service running with `-collector-config`. Use a mounted bpffs at `/sys/fs/bpf` and a profile with a managed `cgroup_root`. Enroll non-root systemd services in dedicated, non-delegated cgroups under that root. This mode requires UID monitoring, automatic agent enrollment, and Kubernetes enrollment to be disabled. Use a systemd `RuntimeDirectory` for the registration socket so a restart can recreate it.
+
+Keep the collector ID, cgroup root, environment setting, and private state directory across restarts and binary upgrades. The collector pins the Linux enforcement links and maps under `/sys/fs/bpf/agent_guardrail/<collector-id>`. The replacement checks the retained kernel objects and re-enrolls the same live processes and cgroups using their saved identities before it retires the old hooks. Failed recovery keeps the previous enforcement active. Systemd workload units must remain running independently of the collector service for an in-place handoff.
+
+Audit collection and receipt delivery can pause during an outage. A host reboot clears the pinned state. To decommission this mode, stop its enrolled services and collector, then remove only that collector's pin directory and its matching journal at `/var/lib/agent-guardrail/receipts/continuity-<collector-id>`.
+
 ### Temporary scoped exceptions
 
 Open **Workloads**, select a covered workload, and open **Exceptions**. For a manually enrolled process, use **Enroll workload → Enroll by PID → Exceptions** on its enrollment row. Choose the policy control, enter the exact target, and record a reason and duration between 1 and 1,440 minutes. The collector must report the workload as covered before creation. A grant can be revoked from the same view. Open **Settings → Collectors → Scoped exceptions** to review current and recent grants, including ones from ended workloads.
@@ -835,7 +854,7 @@ The verifier prints the linked kernel denial, its supporting application report,
 - For **explicit enrollment**, start the launcher or SDK before spawning children, or use the configured Kubernetes OCI hook. Surviving descendants retain file enforcement and lose allowlisted egress after the root's registration is reaped. DNS results are snapshotted at enrollment.
 - Network egress checks new IPv4 and IPv6 `connect()` calls against the resolved address allowlist; loopback is allowed. Tagged-session sends are rechecked at send time, including IPv6 and explicit datagram destinations. Managed mode checks covered IP sends for unlabeled sessions too, including explicit datagrams and existing sockets. Hostname ambiguity on shared IPs still requires an egress gateway for hostname-level authorization.
 - File protection covers standard OpenSSH host private keys, the Debian/Ubuntu snakeoil TLS private key when present, and the collector’s receipt signing key. It also enforces explicit file and directory deny rules on covered opens, I/O, and mappings. Public certificates and ordinary `.env` files follow regular Linux permissions unless explicitly protected. The TLS audit examines the first 512 bytes of each OpenSSL `SSL_write` or `SSL_write_ex` independently. Alerts are observational and omit raw request data.
-- Protection lasts while the daemon is attached. The PID map, allowlist, quarantine map, and event buffer have fixed capacities. Per-enrollment event drops and process-tracking failures are counted. Standalone mode uses PID lineage and may lose coverage after a failed child insertion. Managed mode applies the policy directly to the enrolled cgroup.
+- Protection lasts while enforcement hooks are attached, including pinned hooks in systemd enforcement continuity mode. The PID map, allowlist, quarantine map, and event buffer have fixed capacities. Per-enrollment event drops and process-tracking failures are counted. Standalone mode uses PID lineage and may lose coverage after a failed child insertion. Managed mode applies the policy directly to the enrolled cgroup.
 
 ## Enterprise deployment assets
 
