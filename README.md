@@ -309,7 +309,7 @@ Use **Workloads → Protection → Executable allowlists** to look up rule IDs. 
 
 ### Quarantine a managed systemd workload
 
-1. Open **Workloads → Managed services and Pods**, choose the collector, and open an enrolled systemd service with an applied workload profile.
+1. Open **Workloads → Managed systemd services**, choose the collector, and open an enrolled systemd service with an applied workload profile.
 2. Choose **Quarantine workload**, enter a reason, and confirm. The collector freezes the service's dedicated cgroup v2 subtree. All tasks in that subtree pause, including children. Workloads in other service cgroups keep running.
 3. Open **Workloads → Quarantines** to review the audit and current status. The control plane records the request and release reasons, the authenticated operator's configured label, and the collector's first and latest confirmations. Set `GUARDRAIL_OPERATOR_NAME` on the control plane to choose the label. A shared operator credential identifies a shared operator account.
 4. On the workload details page or in the quarantine history, choose **Release quarantine** and enter a reason. The collector checks the same cgroup instance. If it lost the original enrollment during a restart, it verifies the original process identity and reinstalls that enrollment. It checks the live eBPF cgroup mapping and enforcement links before resuming the workload. Failed verification leaves the workload paused.
@@ -356,11 +356,15 @@ The override uses the discovery enrollment’s random identifier rather than the
 
 ### Assign a full policy profile to a workload
 
-Open **Workloads → Assign profile** for a reported workload. To configure selectors before a workload is reported, use **Deployments → Workload assignments** on the target collector. Choose a discovered agent, an exact systemd service unit, or an exact Kubernetes namespace and Pod name. Select a saved policy profile, set the assignment, then publish it. The console shows the revision the collector actually applied. Remove the assignment and publish again to restore the collector default.
+Open **Workloads → Assign profile** for a reported workload. To configure selectors before a workload is reported, use **Deployments → Workload assignments** on the target collector. Choose a discovered agent, a manually enrolled process, a systemd service unit, or a Kubernetes selector. Select a saved policy profile, set the assignment, then publish it. The console shows the revision the collector actually applied. Remove the assignment and publish again to restore the collector default.
+
+Under **Workloads → Manual enrollments**, choose **Assign profile** on an active PID row. You can also select **Manually enrolled process** in the collector’s workload assignments. The profile covers that process and its descendants until its root exits. UID enrollments use the collector’s default profile.
 
 A discovered process assignment covers that enrollment and its descendants. Select **Keep policy across restarts** for a verified native executable to apply the profile on subsequent launches with the same executable path and binary fingerprint. This works across PID and Unix UID changes. For an administrator-managed installation, you can also select **Follow upgrades installed by the Linux administrator at this path**. Guardrail verifies the running inode against the host file and requires root ownership and no group or world write access on the file and each path component. Only that opt-in lets administrator-installed replacement binaries inherit the assignment. A move requires a new approval. Interpreter-based launches can receive a profile for their current enrollment.
 
 In **Workloads**, compare the desired profile with the collector-reported applied revision and last check-in. Automatic enforcement begins after discovery. Use the [systemd launcher](#start-a-single-server-workload-without-an-sdk) for enforcement before the first application action. For Kubernetes, use [controller assignments](#assign-a-profile-to-a-kubernetes-controller). Configure the cgroup roots and OpenSSL library on the collector profile. A single collector can hold up to 128 workload assignments, and workloads can share a policy profile.
+
+In **Enrollment settings**, use **Linux host enrollment** for the systemd cgroup root and **Kubernetes enrollment** for the Pod cgroup root and policy UID. Use **AI discovery** to configure automatic detection. The enrollment switch applies across the profile.
 
 ### Automatically discover AI agent process trees
 
