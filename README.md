@@ -126,7 +126,7 @@ In **Policies → Network egress**, add a rule under **Workload egress bindings*
 
 Under **Explicit destination denies**, add an IP or range such as `192.0.2.128/25`. A matching deny wins over the allowlist. **Monitor** records the decision as would-deny. **Enforce** blocks it. Use **Review changes → Publish revision** to deploy.
 
-Service destinations require a collector configured with Kubernetes API access. Grant the collector permission to get, list and watch Services and to list and watch EndpointSlices in the destination namespaces. For a regular Service, Guardrail matches the ClusterIP seen by the kernel hook. For a headless Service, it matches ready, non-terminating addresses from EndpointSlices owned by that Service. ExternalName, NodePort addresses, and datapaths that replace the ClusterIP before Guardrail’s hook are outside that matching scope. Managed collectors watch configured Services and EndpointSlices and reconcile on changes, with a periodic refresh as a fallback. Open **Settings → Collectors** and expand **Kubernetes Service destinations** to see the last applied addresses and change time. Standalone collectors resolve them at enrollment. A successful refresh withdraws the grant when the Service is missing or its addresses cannot be verified.
+Service destinations require a collector configured with Kubernetes API access. Grant the collector permission to get, list and watch Services and to list and watch EndpointSlices in the destination namespaces. For a regular Service, Guardrail matches the ClusterIP seen by the kernel hook. For a headless Service, it matches ready, non-terminating addresses from EndpointSlices owned by that Service. ExternalName, NodePort addresses, and datapaths that replace the ClusterIP before Guardrail’s hook are outside that matching scope. Managed collectors watch configured Services and EndpointSlices and reconcile on changes, with a periodic refresh as a fallback. Open **Hosts** and expand **Kubernetes Service destinations** to see the last applied addresses and change time. Standalone collectors resolve them at enrollment. A successful refresh withdraws the grant when the Service is missing or its addresses cannot be verified.
 
 Enable **Record DNS questions and answers** in Network egress to see evidence in **Incidents → Evidence timeline → DNS lookups**. The collector observes host libc resolver calls and bounded UDP DNS messages on port 53, including A and AAAA replies matched to an observed question. A later connection to a returned IP in the same enrollment can show the earlier DNS names. This is an observation link with a time limit, and the connection can have another reason for using that IP. Libc calls can include cached or local names. Packet visibility covers complete IPv4 and IPv6 UDP packets up to a 512-byte DNS message. TCP DNS, fragments, IPv6 extension headers and encrypted DNS are outside packet coverage. Enable this where recording private hostnames and answer addresses is appropriate.
 
@@ -328,9 +328,9 @@ Audit collection and receipt delivery can pause during an outage. A host reboot 
 
 ### Temporary scoped exceptions
 
-Open **Workloads**, select a covered workload, and open **Exceptions**. For a manually enrolled process, use **Enroll workload → Enroll by PID → Exceptions** on its enrollment row. Choose the policy control, enter the exact target, and record a reason and duration between 1 and 1,440 minutes. The collector must report the workload as covered before creation. A grant can be revoked from the same view. Open **Settings → Collectors → Scoped exceptions** to review current and recent grants, including ones from ended workloads.
+Open **Workloads**, select a covered workload, and open **Exceptions**. For a manually enrolled process, use **Enroll workload → Enroll by PID → Exceptions** on its enrollment row. Choose the policy control, enter the exact target, and record a reason and duration between 1 and 1,440 minutes. The collector must report the workload as covered before creation. A grant can be revoked from the same view. Open **Hosts → Scoped exceptions** to review current and recent grants, including ones from ended workloads.
 
-An operator submits the request. A different user with the **Approver** role for the collector’s host group opens **Settings → Collectors → Scoped exceptions** and selects **Approve exception**. A deployment can also configure a distinct bootstrap approver using `GUARDRAIL_APPROVER_NAME` and `GUARDRAIL_APPROVER_TOKEN` of at least 32 characters. Requests await review for up to 24 hours. The grant duration starts at approval, and history records the approver and approval time. Previously installed grants keep their existing expiry.
+An operator submits the request. A different user with the **Approver** role for the collector’s host group opens **Hosts → Scoped exceptions** and selects **Approve exception**. A deployment can also configure a distinct bootstrap approver using `GUARDRAIL_APPROVER_NAME` and `GUARDRAIL_APPROVER_TOKEN` of at least 32 characters. Requests await review for up to 24 hours. The grant duration starts at approval, and history records the approver and approval time. Previously installed grants keep their existing expiry.
 
 | Control | Grant target |
 | --- | --- |
@@ -358,13 +358,13 @@ The override uses the discovery enrollment’s random identifier rather than the
 
 Open **Workloads → Assign profile** for a reported workload. To configure selectors before a workload is reported, use **Deployments → Workload assignments** on the target collector. Choose a discovered agent, a manually enrolled process, a systemd service unit, or a Kubernetes selector. Select a saved policy profile, set the assignment, then publish it. The console shows the revision the collector actually applied. Remove the assignment and publish again to restore the collector default.
 
-Under **Workloads → Manual enrollments**, choose **Assign profile** on an active PID row. You can also select **Manually enrolled process** in the collector’s workload assignments. The profile covers that process and its descendants until its root exits. UID enrollments use the collector’s default profile.
+Under **Workloads → Manual enrollments**, choose a process to review its protection, rollout, or evidence. Choose **Assign profile** on an active PID row to open its profile assignment. You can also select **Manually enrolled process** in the collector’s workload assignments. The profile covers that process and its descendants until its root exits. UID enrollments use the collector’s default profile.
 
 A discovered process assignment covers that enrollment and its descendants. Select **Keep policy across restarts** for a verified native executable to apply the profile on subsequent launches with the same executable path and binary fingerprint. This works across PID and Unix UID changes. For an administrator-managed installation, you can also select **Follow upgrades installed by the Linux administrator at this path**. Guardrail verifies the running inode against the host file and requires root ownership and no group or world write access on the file and each path component. Only that opt-in lets administrator-installed replacement binaries inherit the assignment. A move requires a new approval. Interpreter-based launches can receive a profile for their current enrollment.
 
 In **Workloads**, compare the desired profile with the collector-reported applied revision and last check-in. Automatic enforcement begins after discovery. Use the [systemd launcher](#start-a-single-server-workload-without-an-sdk) for enforcement before the first application action. For Kubernetes, use [controller assignments](#assign-a-profile-to-a-kubernetes-controller). Configure the cgroup roots and OpenSSL library on the collector profile. A single collector can hold up to 128 workload assignments, and workloads can share a policy profile.
 
-In **Enrollment settings**, use **Linux host enrollment** for the systemd cgroup root and **Kubernetes enrollment** for the Pod cgroup root and policy UID. Use **AI discovery** to configure automatic detection. The enrollment switch applies across the profile.
+In **Enrollment settings → Linux host enrollment**, choose **Enroll by PID** or **Enroll by UID** and select the target host. Open **Advanced systemd settings** to configure the systemd cgroup root. Use **Kubernetes enrollment** for the Pod cgroup root and policy UID. Use **AI discovery** to configure automatic detection. The enrollment switch applies across the profile.
 
 ### Automatically discover AI agent process trees
 
@@ -457,7 +457,7 @@ Install a collector on each Linux host or Kubernetes node you want to protect. E
 
 ##### Signed collector installer
 
-On each Ubuntu 24.04 or newer host you want to protect, check [Linux kernel requirements and verified platforms](deploy/packages/SUPPORT.md), including BTF, BPF LSM, and cgroup v2. In **Settings → Collectors → Add collector**, enter the control-plane URL reachable from that host and select a profile. Download that host’s `guardrail-collector.json` and transfer it privately. Download the installer for the host architecture and its matching `.sigstore.json` bundle from the same release.
+On each Ubuntu 24.04 or newer host you want to protect, check [Linux kernel requirements and verified platforms](deploy/packages/SUPPORT.md), including BTF, BPF LSM, and cgroup v2. In **Hosts → Add Linux host**, enter the control-plane URL reachable from that host and select a profile. Download that host’s `guardrail-collector.json` and transfer it privately. Download the installer for the host architecture and its matching `.sigstore.json` bundle from the same release.
 
 ```sh
 VERSION=vX.Y.Z
@@ -481,7 +481,7 @@ The installer verifies the signed `.deb`, enrolls the host, starts the systemd s
    ```
 
    The installer verifies the package against the Guardrail release workflow identity before passing it to `dpkg`. On a fresh host, package installation leaves the collector stopped until it has a credential.
-3. In **Settings → Collectors → Add collector**, select a published policy profile and enter the HTTPS control plane URL reachable from that Linux host. Download `guardrail-collector.json` and transfer it privately to that host. Run:
+3. In **Hosts → Add Linux host**, select a published policy profile and enter the HTTPS control plane URL reachable from that Linux host. Download `guardrail-collector.json` and transfer it privately to that host. Run:
 
    ```sh
    sudo guardrail enroll < guardrail-collector.json
@@ -489,7 +489,7 @@ The installer verifies the signed `.deb`, enrolls the host, starts the systemd s
    ```
 
    Enrollment verifies access to the assigned profile, writes `/etc/agent-guardrail/collector.json` as root with mode `0600`, and enables and starts the systemd service. Run the same enrollment command to retry a failed startup. A different credential requires an explicit identity replacement. Remove the downloaded copy when finished.
-4. Under **Settings → Collectors**, open **Host diagnostics** to see the collector binary version, kernel, and applied default-profile modes. An offline host shows its last report. For scoped profiles and exceptions, open the individual workload.
+4. Under **Hosts**, open **Host diagnostics** to see the collector binary version, kernel, and applied default-profile modes. An offline host shows its last report. For scoped profiles and exceptions, open the individual workload.
 
 For automation, use `sudo guardrail doctor --json`. It checks BTF, BPF LSM, cgroup v2, bpffs, local collector readiness, credential file permissions, and authenticated access to the assigned policy. The profile shown by the control-plane check is the assigned revision. The collector's applied revision appears in the console. For a custom service, pass `--collector-config /path/to/collector.json` and `--socket /path/to/agent.sock`.
 
@@ -505,7 +505,7 @@ For in-place enforcement continuity on supported systemd workloads, set `GUARDRA
 
 The GHCR image contains the collector. Run it on an AMD64 Linux host with rootful Docker, a compatible eBPF kernel, and cgroup v2. The collector needs access to the host’s processes and cgroups. Use one collector per host for this setup.
 
-1. In **Settings → Collectors → Add collector**, create a credential using the HTTPS control-plane URL reachable from the container. Download `guardrail-collector.json` and copy it privately to the host. Download `agent-guardrail.image` from the [same release](https://github.com/ranganatha76/AI-eBPF-security/releases). It contains the exact image digest. If the GHCR package is private, sign in to GHCR with the Docker client you use to pull the image.
+1. In **Hosts → Add Linux host**, create a credential using the HTTPS control-plane URL reachable from the container. Download `guardrail-collector.json` and copy it privately to the host. Download `agent-guardrail.image` from the [same release](https://github.com/ranganatha76/AI-eBPF-security/releases). It contains the exact image digest. If the GHCR package is private, sign in to GHCR with the Docker client you use to pull the image.
 2. Verify the image and start it. The example uses the Ubuntu host CA bundle and a named Docker volume for signing keys, receipts, and collector state.
 
    ```sh
@@ -1072,7 +1072,7 @@ A named user can have a different role in each host group. Administrators create
 
 ### Fleet scale and delivery health
 
-Use **Deployments** or **Settings → Collectors** to search the fleet and review queue depth, oldest pending receipt, and reported event loss. Read those values alongside the collector’s last check-in and sample time. A health report can be unreported or stale, and event loss can include kernel drops, tracking failures, and recorder drops. The policy rollout view also supports server-side collector search and pagination. See [fleet scale and delivery health](docs/fleet-scale.md) for field definitions, benchmark results, and test commands.
+Use **Deployments** or **Hosts** to search the fleet and review queue depth, oldest pending receipt, and reported event loss. Read those values alongside the collector’s last check-in and sample time. A health report can be unreported or stale, and event loss can include kernel drops, tracking failures, and recorder drops. The policy rollout view also supports server-side collector search and pagination. See [fleet scale and delivery health](docs/fleet-scale.md) for field definitions, benchmark results, and test commands.
 
 ### Import signed receipts
 
@@ -1205,7 +1205,7 @@ Workload enrollment determines which processes the other security features cover
 
 Register each Linux collector once under **Collectors**. Select one saved profile and enter the control-plane URL from the collector host's point of view. Use a reachable HTTPS endpoint for another host. The localhost URL shown by the local UI refers to the machine running the collector. An HTTP loopback endpoint works for same-host development or a local SSH tunnel. Collectors can share a profile. Each collector has its own UID list under **Workloads → Enroll workload**. Use separate profiles when hosts need different rules.
 
-After check-in, collectors get a name based on the Linux hostname and a stable number, such as `payments-vm-1` and `payments-vm-2`. The number is assigned per hostname for each registration and is retained across restarts with the same credential. The list also shows the reported hostname, assigned profile, and short collector ID. Optionally enter a custom **Collector name** during registration or use **Rename** later. Clear the custom name to restore the automatically assigned name.
+After check-in, collectors get a name based on the Linux hostname and a stable number, such as `payments-vm-1` and `payments-vm-2`. The number is assigned per hostname for each registration and is retained across restarts with the same credential. The list also shows the reported hostname, assigned profile, and short collector ID. Optionally enter a custom **Host display name** during registration or use **Rename** later. Clear the custom name to restore the automatically assigned name.
 
 Copy the credential JSON when shown and save it on the Linux host at `/etc/agent-guardrail/collector.json` with owner root and mode `0600`. Start the collector in root mode.
 
