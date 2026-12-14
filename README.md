@@ -1251,7 +1251,13 @@ To verify multiple retained links, give the oldest file to `-replay`, and append
 
 #### Incident groups and integrations
 
-Open **Incidents → Investigate** for the decision summary, recorded policy revision, and a combined timeline of signed decision samples and nearby application traces. Trace context is matched by workload and time. Use **New since rollout** to see groups first observed after a collector’s applicable rollout started, where the receipts report that revision. **Signed receipts** still opens the execution evidence archive. **Monitor impact** and **Live denials** show activity before signed evidence arrives.
+Open **Incidents → Investigate** and use **Signed decision sample** when the group has multiple samples. The **Decision summary** shows the attempted action, the matching rule, and the policy revision recorded for that decision. Select **Open event** to inspect the original signed receipt.
+
+The summary shows the **Enrolled workload** and the **Process that attempted the action**. When the receipt records the ancestry of a blocked subprocess, the **Process tree** shows the chain from the enrolled process to that subprocess. For example, `codex (PID 29285) → bash (PID 29300) → cat (PID 29317)` shows that `cat` attempted the blocked file open. The console reports when ancestry is unavailable or the recording has capture gaps. Gateway decisions can identify the enrolled workload while leaving the caller PID unreported.
+
+The **Investigation timeline** combines signed decisions, nearby gateway calls from the same receipt, and application traces. A shared trace ID can link an application span to a gateway call. A workload and time match provides context about activity around the selected decision.
+
+Use **New since rollout** to see groups first observed after a collector’s applicable rollout started, where the receipts report that revision. **Signed receipts** opens the execution evidence archive. **Monitor impact** and **Live denials** show activity before signed evidence arrives.
 
 The console counts verified policy blocks, would-deny decisions, and runtime findings. Each recording contributes its newest checkpoint or final receipt, so retries and cumulative snapshots do not multiply counts. A final receipt can revise the count when it trims post-exit events. Linux systemd bindings and verified executable identities can group across restarts. Kubernetes groups are scoped to the signed Pod UID when available. PID-only recordings have their own scope. New receipts include signed collector observation times. Historical entries without an observation time use the signed capture time. The console indexes retained historical receipts in the background.
 

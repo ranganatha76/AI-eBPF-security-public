@@ -878,13 +878,17 @@ flowchart LR
     collector["Linux collector"] -->|"Redacted live outcomes"| live["Live denials and Monitor impact"]
     collector -->|"Signed files through the outbox"| archive["Verified checkpoints and final receipts"]
     archive --> groups["Incident groups and signed sample evidence"]
-    traces["Private OTLP receiver"] -->|"Workload and time context"| groups
+    traces["Private OTLP receiver"] -->|"Workload and time context or shared gateway trace ID"| groups
     groups -->|"Redacted exports with evidence references"| exports["OTLP logs, signed OCSF and OpenReports"]
     groups -->|"Investigation links"| tools["Bundled or customer-managed dashboards"]
     groups -->|"Bounded fleet metrics"| metrics["Prometheus"]
 ```
 
-Incident groups replace each recording’s contribution when a newer verified checkpoint or final receipt arrives. Operators can see first and last observation times, counts, and signed samples. The console also displays correlated application traces. The bundled stack includes Prometheus, Grafana, an OpenTelemetry Collector, and Loki. A private tokenless OTLP receiver accepts telemetry, and a signed-in authorized console session opens bundled Grafana in a short-lived viewer session. External destinations and browser links can be configured separately. [Incident integrations](README.md#incident-groups-and-integrations)
+Incident groups replace each recording’s contribution when a newer verified checkpoint or final receipt arrives. Operators can see first and last observation times, counts, and signed samples. For a selected decision, the API derives process attribution from the verified receipt. The console identifies the enrolled workload and the process that attempted the action, then shows the path between them when the recorded fork events establish it. Historical receipts and recordings with gaps may have incomplete ancestry.
+
+The investigation timeline labels application context by how it was matched. A shared trace ID connects a span to a selected or nearby gateway call from the same workload. A workload and time match gives investigators surrounding activity. Gateway evidence can identify the enrolled workload without identifying the caller process.
+
+The bundled stack includes Prometheus, Grafana, an OpenTelemetry Collector, and Loki. A private tokenless OTLP receiver accepts telemetry, and a signed-in authorized console session opens bundled Grafana in a short-lived viewer session. External destinations and browser links can be configured separately. [Incident integrations](README.md#incident-groups-and-integrations)
 
 Each collector belongs to one host group. Named users can hold different Viewer, Operator, or Approver roles per group. Shared profile changes require authorization across the affected groups. The audit trail records policy, fleet, rollout, and emergency changes with the actor and affected groups. Collector inventory and rollout views use server-side search and pagination. The fleet health report shows queued receipts, oldest pending receipt, and reported event loss alongside check-in and sample timestamps. [Fleet administration](README.md#fleet-and-team-administration) · [Delivery benchmarks](docs/fleet-scale.md)
 
