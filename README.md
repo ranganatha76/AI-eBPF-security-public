@@ -88,11 +88,11 @@ sudo ./agent-guardrail \
 
 Leave the collector running. Start the workload normally as that account. Processes already running under the UID pick up the policy on their next covered operation. The kernel hooks look up the host UID directly and track forks. This path needs no workload socket request or launcher. The empty principal list blocks covered non-loopback egress while network egress enforcement is enabled. Add a principal for UID `501` with the actual destinations the workloads need before selecting a UID that requires network access.
 
-For live UI updates, open **Workloads → Enroll workload** and select the Linux collector. In **Enroll by UID**, enter `{"monitor_uids": [501]}` and click **Save UID list**. The collector applies the list at check-in. Configure destinations in the profile’s **Network egress** tab and save that separately as a profile revision. **Clear UID list** empties the draft. Save it to remove UID monitoring on the selected collector.
+For live UI updates, open **Enroll & Assign**, select the Linux host, and choose **Enroll a workload → Manual workload → By UID**. In **Enroll by UID**, enter `{"monitor_uids": [501]}` and click **Save UID list**. The collector applies the list at check-in. Configure destinations in the profile’s **Network egress** tab and save that separately as a profile revision. **Clear UID list** empties the draft. Save it to remove UID monitoring on the selected collector.
 
 ### Enroll a running process by PID
 
-Open **Workloads → Enroll workload → Enroll by PID**. Select the Linux collector that runs the processes. If only one collector is registered, Guardrail selects it automatically. Enter one host PID or a list such as `1234, 5678`, then choose **Monitor processes**. The field also accepts spaces, newlines, or a JSON object such as `{"pids":[1234,5678]}`. Requests can contain up to 16 distinct PIDs for processes owned by non-root users.
+Open **Enroll & Assign**, select the Linux host, and choose **Enroll a workload → Manual workload → By PID**. Guardrail selects the host automatically when you can operate only one. Enter one host PID or a list such as `1234, 5678`, then choose **Monitor processes**. The field also accepts spaces, newlines, or a JSON object such as `{"pids":[1234,5678]}`. Requests can contain up to 16 distinct PIDs for processes owned by non-root users.
 
 **Active and pending** shows root PIDs being enrolled or monitored. Expand **Recent history** to review finished or failed enrollments. Failures from the latest request also appear beside the form.
 
@@ -352,7 +352,16 @@ The kernel compares the deadline with Linux boot time on each covered operation.
 
 ### Set up your first monitored workload
 
-Open **Workloads → Setup guide** to choose a profile, connect a Linux collector, and discover or enroll a workload. The guide links to the collector’s rollout status and signed evidence. A collector-reported revision confirms the policy applied. A verified receipt records what happened during a completed workload session.
+Use **Create Policy** to save a profile and **Add Linux Host** to connect a collector if you need one. Open **Enroll & Assign** to enroll a running process or assign an existing workload its own policy. Use **Workloads** to review protection and evidence or open its **Setup guide** for a walkthrough. A collector-reported revision confirms the policy applied. A verified receipt records what happened during a completed workload session.
+
+Under **Enroll & Assign → Enroll a workload**, choose the method for that workload.
+
+| Choice | Where enrollment happens |
+| --- | --- |
+| AI workload | Enable automatic discovery in the host’s assigned profile. The Linux collector discovers and enrolls supported agents |
+| Manual workload | Use the console to enroll a running process by PID or monitor a Linux account by UID |
+| systemd service | Configure the systemd enrollment root and service assignment, then start the service with the [Guardrail launcher](#start-a-single-server-workload-without-an-sdk) |
+| Kubernetes workload | Configure enrollment and assign a policy by Pod, controller, or labels. A Pod enrolls at startup with the [Guardrail RuntimeClass](#enroll-kubernetes-pods-without-an-application-sdk) |
 
 ### Give a running agent its own egress rule
 
@@ -362,7 +371,7 @@ The override uses the discovery enrollment’s random identifier rather than the
 
 ### Assign a full policy profile to a workload
 
-Open **Workloads → Assign profile** for a reported workload. To configure selectors before a workload is reported, use **Deployments → Workload assignments** on the target collector. Choose a discovered agent, a manually enrolled process, a systemd service unit, or a Kubernetes selector. Select a saved policy profile, set the assignment, then publish it. The console shows the revision the collector actually applied. Remove the assignment and publish again to restore the collector default.
+Open **Enroll & Assign**, select a Linux host, and choose **Assign a policy**. Choose a discovered agent, a manually enrolled process, a systemd service unit, or a Kubernetes selector. Select a saved policy profile, then choose **Set assignment → Publish assignments**. The console shows the revision the collector actually applied. Remove the assignment and publish again to restore the collector default.
 
 Under **Workloads → Manual enrollments**, choose a process to review its protection, rollout, or evidence. Choose **Assign profile** on an active PID row to open its profile assignment. You can also select **Manually enrolled process** in the collector’s workload assignments. The profile covers that process and its descendants until its root exits. UID enrollments use the collector’s default profile.
 
@@ -374,7 +383,7 @@ In **Enrollment settings → Linux host enrollment**, choose **Enroll by PID** o
 
 ### Automatically discover AI agent process trees
 
-Open **Workloads → Enrollment settings**, select the assigned profile, and open **AI discovery**. Turn on **Automatically discover AI agents**, then choose **Review changes → Publish revision**. The Linux collector scans for supported executable names and vendor launchers. Existing agents and their descendants become eligible for policy as the collector discovers them. The Linux fork hook tracks subsequent children and grandchildren. Open **Workloads → Discovered agents** for each reported root’s name, PID, collector, and applied policy revision. Very short-lived processes may exit before the first scan.
+Open **Enroll & Assign**, select the Linux host, and choose **Enroll a workload → AI workload → Configure AI discovery**. This opens the assigned profile. Turn on **Automatically discover AI agents**, then choose **Review changes → Publish revision**. The Linux collector scans for supported executable names and vendor launchers. Existing agents and their descendants become eligible for policy as the collector discovers them. The Linux fork hook tracks subsequent children and grandchildren. Open **Workloads → Discovered agents** for each reported root’s name, PID, collector, and applied policy revision. Very short-lived processes may exit before the first scan.
 
 | Agent | Name shown in inventory |
 | --- | --- |
@@ -614,6 +623,8 @@ Look for a successful registration in the collector log before checking the work
 The launcher authenticates the root-bound registration socket, waits for the daemon to acknowledge policy, and uses `exec` to run the application in the same PID and cgroup. If enrollment fails, the application does not start. In UID-based enrollment, omit `-enroll-domains` to request an empty nonloopback address allowlist. A matching workload binding supplies the operator’s allowlist directly. Set `-enroll-session` if the default session label needs to change.
 
 ### Enroll Kubernetes Pods without an application SDK
+
+In the console, open **Enroll & Assign**, select the Linux host, then choose **Enroll a workload → Kubernetes workload** to configure enrollment or publish a policy assignment.
 
 The included integration targets **Linux nodes running rootful containerd 2.x, runc, the systemd cgroup driver, and a unified cgroup v2 hierarchy**. The OCI hook runs in the host runtime context during `createRuntime`, while container init waits. It grants the worker access to that container's `cgroup.kill` file and waits for policy acknowledgment before runc can continue. The SDK and launcher modes remain available.
 
@@ -1209,7 +1220,7 @@ Workload enrollment determines which processes the other security features cover
 
 #### Connect a Linux collector to the console
 
-Register each Linux collector once under **Collectors**. Select one saved profile and enter the control-plane URL from the collector host's point of view. Use a reachable HTTPS endpoint for another host. The localhost URL shown by the local UI refers to the machine running the collector. An HTTP loopback endpoint works for same-host development or a local SSH tunnel. Collectors can share a profile. Each collector has its own UID list under **Workloads → Enroll workload**. Use separate profiles when hosts need different rules.
+Register each Linux collector once from **Add Linux Host**. Select one saved profile and enter the control-plane URL from the collector host's point of view. Use a reachable HTTPS endpoint for another host. The localhost URL shown by the local UI refers to the machine running the collector. An HTTP loopback endpoint works for same-host development or a local SSH tunnel. Collectors can share a profile. Each collector has its own UID list under **Workloads → Enroll workload**. Use separate profiles when hosts need different rules.
 
 After check-in, collectors get a name based on the Linux hostname and a stable number, such as `payments-vm-1` and `payments-vm-2`. The number is assigned per hostname for each registration and is retained across restarts with the same credential. The list also shows the reported hostname, assigned profile, and short collector ID. Optionally enter a custom **Host display name** during registration or use **Rename** later. Clear the custom name to restore the automatically assigned name.
 
@@ -1219,7 +1230,7 @@ Copy the credential JSON when shown and save it on the Linux host at `/etc/agent
 sudo /usr/local/sbin/agent-guardrail -collector-config /etc/agent-guardrail/collector.json
 ```
 
-The collector fetches its profile at startup and checks for changes about every 30 seconds. The **Collectors** page shows one row per credential. **Active r0 / Latest r1 · Offline** on a new row means the collector has yet to report an applied revision. **Active r2 / Latest r2 · Online** means revision 2 is in effect. A pending update or collector error appears on that row. For the next change, edit the assigned profile and select **Save revision**. The collector keeps enforcing its last applied policy if a later revision fails validation or the control plane becomes unavailable.
+The collector fetches its profile at startup and checks for changes about every 30 seconds. The **Registered hosts** list shows one row per credential. **Active r0 / Latest r1 · Offline** on a new row means the collector has yet to report an applied revision. **Active r2 / Latest r2 · Online** means revision 2 is in effect. A pending update or collector error appears on that row. For the next change, edit the assigned profile and select **Save revision**. The collector keeps enforcing its last applied policy if a later revision fails validation or the control plane becomes unavailable.
 
 Workload enrollment, network egress, file protection, TLS audit, signed receipts, sensitive data egress, accelerator access, and runtime findings can change while the collector is running. Policy check-ins carry revisions and status. [Rollout design and scope](DESIGN.md#live-rollout-and-feature-switches)
 
