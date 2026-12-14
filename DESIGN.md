@@ -276,6 +276,12 @@ The addresses are illustrative. Each registration accepts up to 16 hostnames or 
 
 <a name="layer-4-pre-encryption-https-payload-inspection"></a>
 
+### Privilege and process protection
+
+Two independent profile controls govern changes to host effective UID 0 and process memory access across an enrollment boundary. The kernel resolves the caller using the active cgroup, tracked PID, or UID enrollment and reads the selected policy snapshot. For memory authorization it applies the same enrollment lookup to the target task. A same-enrollment match leaves Linux's usual permissions in effect. Unknown or different target membership produces the configured would-deny or deny decision. A UID enrollment is one boundary for its tracked membership.
+
+The privilege checks cover a proposed effective UID 0 during UID changes or executable credential preparation. The process memory check runs on new attach-mode authorization requests, including debugger attachment, cross-process memory system calls, and opening a process memory file. Existing access and capability changes without a host root transition remain outside the checks. Run workloads under an unprivileged account for the host root control to guard a transition. [Operator workflow](README.md#control-privilege-changes-and-process-memory-access)
+
 ### TLS audit
 
 #### Example. The agent sends a status update over HTTPS

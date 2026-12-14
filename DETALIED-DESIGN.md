@@ -450,6 +450,12 @@ Enter this under **Policies → File protection → File protection JSON**. Use 
 
 The `bprm_check_security` BPF LSM hook checks the executable identity selected by Linux against the enrollment’s active profile. At load time the collector resolves operator-approved paths and verifies the host file before installing identity in the policy maps. Optional digest-pinned rules retain content verification. Explicit block rules take precedence over allow rules. With both lists empty, **Allow unless blocked** permits covered execs and **Block unless allowed** denies them in Enforce mode. Monitor records would-deny decisions. Attached interpreter-based workloads are still subject to checks on subsequent execs, while the exec hook covers the interpreter executable and does not validate code loaded in an existing interpreter. [Kernel exec hook](bpf/executable.bpf.h) · [Configuration](README.md#executable-allowlists)
 
+### Privilege and process protection
+
+Runtime policy accepts `privilege_changes` and `process_memory_access` with independent `off`, `monitor`, or `enforce` values. The collector stages both modes with the rest of the profile in the existing snapshot. Scoped workloads use their assigned snapshot. The Linux collector attaches `task_fix_setuid`, `bprm_creds_from_file`, and `ptrace_access_check` as enforcement links.
+
+The credential hooks compare host kernel effective UIDs before and after a proposed change. The memory hook checks attach-mode requests and compares caller and target enrollment policy IDs, using the target task's kernel TGID, cgroup and real UID. A same-enrollment match leaves the existing Linux authorization outcome in place. The hook preserves earlier LSM denials. The decision event reuses the ring record's numeric parent field for the memory target TGID and its revision tag for the applied policy. The decoder signs these as separate target and policy fields. [Kernel hooks](bpf/process_protection.bpf.h) · [Event decoder](internal/audit/event.go)
+
 ### HTTPS egress and AI/MCP gateways
 
 An ordinary hostname egress grant resolves to IP addresses. The HTTPS egress gateway can verify the upstream hostname against TLS while connecting to a configured origin. Configure enforcing egress so the workload reaches the gateway and direct upstream paths are denied.
