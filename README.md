@@ -352,7 +352,9 @@ The kernel compares the deadline with Linux boot time on each covered operation.
 
 ### Set up your first monitored workload
 
-In the sidebar’s **Setup** group, use **Create Policy** to publish a profile. The next step opens **Add Linux Host** if no hosts are registered, or **Enroll & Assign** if you already have a host. Guardrail carries the profile forward and preselects a host when it can identify one. After a new host checks in, continue to enrollment from its setup panel. Under **Operations → Workloads**, check the host, applied policy, and latest matching signed evidence, or open **Setup guide** for a walkthrough.
+In the sidebar’s **Setup** group, use **Create Policy** to publish a profile. Turn on **Automatically discover AI agents** in the draft if you want assigned Linux collectors to discover supported agents. The next step opens **Add Linux Host** if no hosts are registered, or **Enroll & Assign** if you already have a host. Guardrail carries the profile forward and preselects a host when it can identify one.
+
+The host registration form shows whether the saved policy enables AI discovery. Once the new host checks in, select **Continue to enrollment** to see the applied policy and enrollment options. Guardrail offers a shortcut to assign a different profile once the host reports an enrolled workload. Under **Operations → Workloads**, check the host, applied policy, and latest matching signed evidence, or open **Setup guide** for a walkthrough.
 
 Under **Enroll & Assign → Enroll a workload**, choose the method for that workload.
 
