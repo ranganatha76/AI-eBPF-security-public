@@ -92,13 +92,13 @@ For live UI updates, open **Workloads → Enroll workload** and select the Linux
 
 ### Enroll a running process by PID
 
-Open **Workloads → Enroll workload → Enroll by PID**. Select the Linux collector that runs the processes. If only one collector is registered, Guardrail selects it automatically. Enter one host PID or a JSON batch such as `{"pids":[1234,5678]}`, then choose **Monitor processes**. Requests can contain up to 16 distinct non-root process IDs.
+Open **Workloads → Enroll workload → Enroll by PID**. Select the Linux collector that runs the processes. If only one collector is registered, Guardrail selects it automatically. Enter one host PID or a list such as `1234, 5678`, then choose **Monitor processes**. The field also accepts spaces, newlines, or a JSON object such as `{"pids":[1234,5678]}`. Requests can contain up to 16 distinct PIDs for processes owned by non-root users.
 
 **Active and pending** shows root PIDs being enrolled or monitored. Expand **Recent history** to review finished or failed enrollments. Failures from the latest request also appear beside the form.
 
 The collector validates each process during its next check-in and reports its name, owner UID, start time, and enrollment status. Choose **Preview** when you want to review the identity and confirm each PID before monitoring starts.
 
-The collector applies the assigned profile to the selected root and its existing and new descendants. Displayed entries identify only the root. The enrollment ends when the root exits, and a reused PID or restarted collector requires a new enrollment request. This is a temporary collector action and does not create a saved policy revision. The process owner's UID selects the egress principal. When enabled, network egress enforcement blocks covered non-loopback egress if the profile supplies no matching grant.
+The collector applies the assigned profile to the selected root and its existing and new descendants. Each enrollment row identifies the root PID. The signed decision summary can identify the descendant that attempted a blocked operation when the receipt records its ancestry. The enrollment ends when the root exits, and a reused PID or restarted collector requires a new enrollment request. This is a temporary collector action and does not create a saved policy revision. The process owner's UID selects the egress principal. When enabled, network egress enforcement blocks covered non-loopback egress if the profile supplies no matching grant.
 
 ### Make a workload directory read-only
 
@@ -1094,9 +1094,9 @@ curl --fail-with-body \
 
 Readers and operators can investigate and download the signed original. Only operators can import. Identical imports can be retried safely. For independent verification, use the downloaded file and the collector's trusted public key with the replay command above.
 
-The incident view groups each receipt’s signed evidence by security feature. It links runtime findings to their original trigger and supporting events when present. Review capture loss, the effective network policy digest, and rule IDs alongside any recorded denial. The coverage catalog describes all 12 runtime finding scenarios and shows which ones produced findings in the selected receipt.
+The signed receipt view organizes the recording’s evidence by security feature. It links runtime findings to their original trigger and supporting events when present. Review capture loss, the effective network policy digest, and rule IDs alongside any recorded denial. The coverage catalog describes all 12 runtime finding scenarios and shows which ones produced findings in the selected receipt.
 
-For customer access, run an HTTPS reverse proxy on the console host, forward requests to the configured loopback UI port, and share the proxy's HTTPS URL with users and remote collectors. Keep the API and database private. Use a dedicated database and configure backup and retention for both metadata and receipt bytes. The bundled deployment uses one administrative trust domain with shared role tokens. The UI reports imported, sealed evidence and does not provide live workload telemetry or enforce policy. Downloads contain the complete signed receipt, which can include sensitive application evidence. Limit token distribution accordingly. The signer and hash chain authenticate the signed record. Capture counters and evidence sources qualify what that record can establish.
+For customer access, run an HTTPS reverse proxy on the console host, forward requests to the configured loopback UI port, and share the proxy's HTTPS URL with users and remote collectors. Keep the API and database private. Use a dedicated database and configure backup and retention for both metadata and receipt bytes. The bundled deployment uses one administrative trust domain with shared role tokens. The console displays verified checkpoints and final receipts alongside the separate live feeds from connected collectors. Linux collectors enforce policy. Downloads contain the complete signed receipt, which can include sensitive application evidence. Limit token distribution accordingly. The signer and hash chain authenticate the signed record. Capture counters and evidence sources qualify what that record can establish.
 
 ### Run directly on macOS without Docker
 
@@ -1165,7 +1165,7 @@ Open `http://127.0.0.1:5173` or use the UI port you set in `.env`. Sign in with 
 
 Use the collector's actual file path. If a policy already has a `paths` array, append the entry there. Use this rule when an environment file contains secrets. Application private keys and files that bundle a certificate with a private key can use the same rule. Saving a revision makes it available to connected collectors and creates exportable files for standalone deployment. [Policy deployment](#author-and-deploy-a-policy-profile)
 
-Use **Import receipt** with a signed receipt and its corresponding trusted public key configured on the API. Open the imported receipt in **Incident Explorer** to review its findings and evidence or download the signed original.
+Open **Incidents → Signed receipts → Import receipt** and choose a signed receipt whose public key is configured on the API. Open the imported receipt in **Incident Explorer** to review its findings and evidence or download the signed original.
 
 **Stop the local setup.** Press Ctrl+C in the React and Go API terminals. Then stop the dedicated PostgreSQL instance with `pg_ctl -D "$HOME/Library/Application Support/Guardrail Console/postgres" -m fast -w stop`. Its data directory remains available for the next run.
 

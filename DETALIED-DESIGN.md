@@ -16,7 +16,7 @@ This guide follows a customer-support agent through the system. The agent runs u
 | [Security features](#security-features) | The purpose, APIs, state, examples, and limits of each feature |
 | [From signed file to PostgreSQL and the browser](#from-signed-file-to-postgresql-and-the-browser) | Import, verification, storage, search, and review |
 | [Assignments, promotion, and emergency controls](#assignments-promotion-and-emergency-controls) | How distinct workload profiles, staged rollout, exceptions, and quarantine work |
-| [Live evidence and integrations](#live-evidence-and-integrations) | How checkpoints, live signals, incident grouping, and exports fit together |
+| [Live evidence and integrations](#live-evidence-and-integrations) | How checkpoints, live signals, process attribution, trace correlation, and exports fit together |
 | [Fleet administration and delivery health](#fleet-administration-and-delivery-health) | How access, audit, pagination, and collector health work |
 | [Operations and failure behavior](#operations-and-failure-behavior) | Limits, shutdown, rollout, and what still needs live testing |
 | [Kernel and library call reference](#kernel-and-library-call-reference) | Exact hooks, library symbols, return values, and the kernel-to-Go handoff |
@@ -351,7 +351,7 @@ A map is a table shared by eBPF programs and authorized user-space code through 
 | `accel_pending_calls` | Calling thread identity | Device-library call arguments and pairing state | 10,240 |
 | `events` | Queue, with no lookup key | Fixed-size event records | 4 MiB ring |
 
-The shared event is **608 bytes**. It contains an event type, monotonic timestamp, process and enrollment identifiers, short command name, enforcement rule, and type-specific fields. The 512-byte data area carries one type-specific value such as a path or a TLS sample. File events can carry inode, device, and I/O byte counts. Network events carry destination address and port. The collector reads scalars in the kernel’s native byte order and interprets IP bytes as network addresses. [Event wire layout](bpf/events.bpf.h) · [Go decoder](internal/audit/event.go) · [Sensitivity maps](bpf/sensitivity.bpf.h) · [Accelerator maps](bpf/gpu.bpf.h)
+The shared event is **616 bytes**. It contains an event type, monotonic timestamp, process and enrollment identifiers, parent PID for fork events, short command name, enforcement rule, monitor version, and type-specific fields. The 512-byte data area carries one type-specific value such as a path or a TLS sample. File events can carry inode, device, and I/O byte counts. Network events carry destination address and port. The collector reads scalars in the kernel’s native byte order and interprets IP bytes as network addresses. [Event wire layout](bpf/events.bpf.h) · [Go decoder](internal/audit/event.go) · [Sensitivity maps](bpf/sensitivity.bpf.h) · [Accelerator maps](bpf/gpu.bpf.h)
 
 | Byte offsets | Groups of fields |
 | --- | --- |
@@ -637,7 +637,7 @@ sequenceDiagram
 
 | From and to | Format | Example |
 | --- | --- | --- |
-| Kernel hook to ring | Fixed 608-byte record | Numeric event type, policy ID, destination bytes and port, kernel rule ID |
+| Kernel hook to ring | Fixed 616-byte record | Numeric event type, policy ID, destination bytes and port, kernel rule ID |
 | Ring to Go decoder | Raw bytes read by the ring buffer library | `ReadInto` receives the record and the decoder rejects a mismatched size |
 | Decoder to recorder | Typed Go structs and bounded runtime state | `EGRESS_CONNECT`, `BLOCKED_BY_KERNEL`, destination and rule name |
 | Application to recorder | Validated JSON over the Unix socket | A permitted `security_signal` category and opaque request ID |
@@ -739,7 +739,9 @@ Console requests accept bootstrap tokens or named user bearer credentials. The A
 | `GET /api/monitor`, `GET /api/live-denials` | Scoped viewer | Read recent Monitor impact and confirmed live denials |
 | `GET /api/policies/{name}/rollout` | Scoped viewer | Inspect rollout progress and page through affected collectors |
 | `POST /api/policies/{name}/rollout/{action}` | Scoped operator | Promote or roll back a revision |
-| `GET /api/incidents`, `GET /api/incidents/{id}/traces` | Scoped viewer | Search grouped incidents and view matching trace context |
+| `GET /api/incidents` | Scoped viewer | Search incident groups by workload, rule, or incident ID. Supports outcome, collector, rollout, and cursor filters |
+| `GET /api/incidents/{id}` | Scoped viewer | Read the group and its verified decision samples, process attribution, recorded revisions, and nearby gateway evidence |
+| `GET /api/incidents/{id}/traces` | Scoped viewer | Read application spans for the incident workload. Accepts up to four `trace_id` parameters and prioritizes matching spans within the retained evidence window |
 | `GET /api/fleet`, `GET /api/audit` | Authorized console user | Read permitted fleet membership and audit entries |
 | `GET /api/integrations` | Global console access | View configured integration and delivery state |
 
@@ -869,7 +871,7 @@ Read this section alongside [the security features](#security-features). The tab
 | A ring reservation returns `NULL` | The BPF producer | There is no event slot available. The program can increment a recording loss counter and still return the same security verdict |
 | A Go function returns `nil` or an error | Its Go caller | A step such as reading, decoding, recording, importing or saving succeeded or failed. This result arrives after any synchronous kernel decision |
 
-[Linux BPF LSM behavior](https://docs.kernel.org/bpf/prog_lsm.html) · [Guardrail denial helper](bpf/guardrail.bpf.c#L92) · [Go event decoder](internal/audit/event.go#L73)
+[Linux BPF LSM behavior](https://docs.kernel.org/bpf/prog_lsm.html) · [Guardrail connect hook](bpf/guardrail.bpf.c#L556) · [Go event decoder](internal/audit/event.go#L88)
 
 ### Which APIs move policy and event data across the boundary
 
@@ -888,9 +890,9 @@ On the Go side, `cilium/ebpf` wraps Linux’s `bpf(2)` interface. For example, `
 | `bpf_d_path` | Linux path object and bounded destination | A positive result provides a resolved path. When unavailable or unsuccessful, the file-open recorder falls back to a basename where available |
 | `bpf_ktime_get_ns()`, `bpf_get_current_comm()` | Current kernel execution context, and a destination for the command name | Supply a monotonic timestamp and short command name. A monotonic timestamp orders events against the recording end on that host. It is not a wall-clock date |
 | `bpf_ringbuf_reserve`, `bpf_ringbuf_submit`, `bpf_ringbuf_discard` | The ring, fixed record size, and a reserved slot | A reserve returns a writable slot or `NULL`. Submit publishes the filled slot. Discard abandons it, for example if the TLS buffer could not be read |
-| Go `ringbuf.NewReader`, `ReadInto`, `Flush` | The ring map’s file descriptor, a reusable record, and a flush request from the collector | The library maps ring pages into user space and can wait for readiness via epoll. A successful read supplies `record.RawSample`. `ErrFlushed` marks a drain boundary for sealing completed recordings. The decoder checks the 608-byte size before interpreting fields |
+| Go `ringbuf.NewReader`, `ReadInto`, `Flush` | The ring map’s file descriptor, a reusable record, and a flush request from the collector | The library maps ring pages into user space and can wait for readiness via epoll. A successful read supplies `record.RawSample`. `ErrFlushed` marks a drain boundary for sealing completed recordings. The decoder checks the 616-byte size before interpreting fields |
 
-A **file descriptor** is a handle that the OS gives a process. The collector can write maps and map the event ring because it holds the corresponding descriptors. The split loader passes selected runtime descriptors to the worker. The browser and PostgreSQL never receive those handles. The Go reader calls `audit.HandleRecord` and clears its reusable raw sample after the call. A full ring or a Go-side failure can reduce the evidence available for review. It cannot reverse a denial already returned to Linux. [Loader code](internal/kernel/kernel_linux.go) · [Worker handles](internal/kernel/worker_linux.go) · [Event producer](bpf/events.bpf.h) · [Go drain loop](internal/daemon/run_linux.go#L417) · [Linux ring buffer](https://docs.kernel.org/bpf/ringbuf.html) · [cilium/ebpf v0.16.0 ring reader](https://github.com/cilium/ebpf/blob/v0.16.0/ringbuf/reader.go)
+A **file descriptor** is a handle that the OS gives a process. The collector can write maps and map the event ring because it holds the corresponding descriptors. The split loader passes selected runtime descriptors to the worker. The browser and PostgreSQL never receive those handles. The Go reader calls `audit.HandleRecord` and clears its reusable raw sample after the call. A full ring or a Go-side failure can reduce the evidence available for review. It cannot reverse a denial already returned to Linux. [Loader code](internal/kernel/kernel_linux.go) · [Worker handles](internal/kernel/worker_linux.go) · [Event producer](bpf/events.bpf.h) · [Go drain loop](internal/daemon/run_linux.go#L784) · [Linux ring buffer](https://docs.kernel.org/bpf/ringbuf.html) · [cilium/ebpf v0.16.0 ring reader](https://github.com/cilium/ebpf/blob/v0.16.0/ringbuf/reader.go)
 
 ```mermaid
 sequenceDiagram
@@ -928,7 +930,7 @@ sequenceDiagram
 | `tp_btf/sched_process_exit(task)` | Supplies the exiting task. The callback returns zero | Remove its pending accelerator-thread state. At final process exit, record `PROCESS_EXIT`, evict the unmanaged PID entry, and close the capture window if the process is the registered root |
 | `pidfd_send_signal` or write `1` to `cgroup.kill` | Requests termination via a verified process handle or the managed group’s control file. Go checks the error result | A response event records whether the request was made or failed. The worker uses `cgroup.events` to check whether the managed group is empty before retiring it |
 
-[Socket credentials](internal/registration/peer_linux.go) · [Managed cgroups](internal/registration/cgroup_linux.go) · [Process hooks](bpf/guardrail.bpf.c#L184) · [Collector response](internal/registration/server_linux.go#L560)
+[Socket credentials](internal/registration/peer_linux.go) · [Managed cgroups](internal/registration/cgroup_linux.go) · [Process hooks](bpf/guardrail.bpf.c#L377-L495) · [Collector response](internal/registration/server_linux.go)
 
 <a name="layer-2-calls-file-open-descriptor-use-and-io-results"></a>
 
@@ -942,7 +944,7 @@ sequenceDiagram
 | `fexit/vfs_read(file, buf, count, pos, result)` and `fexit/vfs_write(..., result)` | Observe the kernel function result after return. Extract the file identity and use `result` as transferred bytes when positive | A positive result becomes `FILE_READ` or `FILE_WRITE` with a byte count. Zero and negative results are skipped. The callback returns zero without changing the original I/O result and does not copy the file-data buffer |
 | Linux `open(O_PATH)`, `fstat`, and optional `getxattr` in the loader | Go obtains a descriptor to pin a configured file, its metadata, and optional label bytes | The loader compiles a device-and-inode rule or aborts startup on invalid configuration. The runtime file hooks compare that identity in kernel maps |
 
-A hook’s `ALLOWED` event means this hook found no denial. A positive VFS result is separate evidence that the covered I/O function returned a byte count. [File hooks and VFS observers](bpf/guardrail.bpf.c#L288) · [Descriptor and mapping checks](bpf/sensitivity.bpf.h#L329) · [File policy loader](internal/sensitivity/policy_linux.go) · [File event decoding](internal/audit/event.go#L91)
+A hook’s `ALLOWED` event means this hook found no denial. A positive VFS result is separate evidence that the covered I/O function returned a byte count. [File hooks and VFS observers](bpf/guardrail.bpf.c#L498-L710) · [Descriptor and mapping checks](bpf/sensitivity.bpf.h#L605-L677) · [File policy loader](internal/sensitivity/policy_linux.go) · [File event decoding](internal/audit/event.go#L91)
 
 <a name="layer-3-calls-socket-destination-and-dns"></a>
 
@@ -955,7 +957,7 @@ A hook’s `ALLOWED` event means this hook found no denial. A positive VFS resul
 | Application send → `lsm/socket_sendmsg(sock, msg, size, ret)` | Read `sock->sk` for the normal peer and `msg_name` for an explicit datagram destination, when present | Check applicable address, service, and sensitivity rules. A blocked send returns `-EPERM`. The Go reader decodes a base denial as `EGRESS_SEND` or a label-based denial as `SENSITIVE_EGRESS_SEND` |
 | `bpf_ntohs` and Go `netip.AddrPortFrom` | The former converts the destination port from network byte order. The latter combines the decoded address and port | The ring carries IPv4 or IPv6 address bytes and a port. Go produces a readable endpoint such as `127.0.0.1:18081` |
 
-Guardrail stores network decisions and destination metadata. The send hook does not copy socket payload bytes. [Address resolution](internal/policy/resolve.go) · [Connect hook](bpf/guardrail.bpf.c#L335) · [Send hook](bpf/sensitivity.bpf.h#L390) · [Network decoding](internal/audit/event.go#L114)
+Guardrail stores network decisions and destination metadata. The send hook does not copy socket payload bytes. [Address resolution](internal/policy/resolve.go) · [Connect hook](bpf/guardrail.bpf.c#L556) · [Send hook](bpf/sensitivity.bpf.h#L682) · [Network decoding](internal/audit/event.go#L114)
 
 <a name="layer-4-calls-openssl-entry-sampling-and-go-matching"></a>
 
@@ -968,7 +970,7 @@ These are public **OpenSSL C library functions** called in user space. Guardrail
 | `int SSL_write(SSL *ssl, const void *buf, int num)` | A positive value is the number of bytes written to the TLS connection. A nonpositive value needs interpretation through `SSL_get_error` | Read `buf` and the signed requested length `num`. Skip a nonpositive requested length |
 | `int SSL_write_ex(SSL *ssl, const void *buf, size_t num, size_t *written)` | Returns `1` on success or `0` on failure. OpenSSL supplies the completed byte count through `written` on success | Read `buf` and the unsigned requested length `num`. The probe does not read `written` or the library return |
 
-The probe validates enrollment, caps the sample at 512 bytes, calls `bpf_probe_read_user`, and fills `payload_len`. If the memory read fails after reservation, it discards the slot and can increment the recording’s loss counter. Go checks the length, classifies the sample, clears the decoded data, and returns a receipt observation. The outer reader also clears its reused raw bytes. The built-in patterns run first, followed by custom literal or Go-regex rules from the runtime policy. The first match becomes `DLP_FINDING` / `ALERT` with a safe label. If no pattern matches, the HTTP/1.x path may emit only a recognized method with `TLS_WRITE` / `OBSERVED`. This audit path neither reads the later OpenSSL result nor blocks the write. [OpenSSL return values](https://docs.openssl.org/3.0/man3/SSL_write/#return-values) · [Probe setup](internal/kernel/kernel_linux.go#L185) · [Probe and copy](bpf/guardrail.bpf.c#L459) · [Go classifier](internal/audit/tls.go) · [Built-in and custom patterns](internal/policy/tls.go)
+The probe validates enrollment, caps the sample at 512 bytes, calls `bpf_probe_read_user`, and fills `payload_len`. If the memory read fails after reservation, it discards the slot and can increment the recording’s loss counter. Go checks the length, classifies the sample, clears the decoded data, and returns a receipt observation. The outer reader also clears its reused raw bytes. The built-in patterns run first, followed by custom literal or Go-regex rules from the runtime policy. The first match becomes `DLP_FINDING` / `ALERT` with a safe label. If no pattern matches, the HTTP/1.x path may emit only a recognized method with `TLS_WRITE` / `OBSERVED`. This audit path neither reads the later OpenSSL result nor blocks the write. [OpenSSL return values](https://docs.openssl.org/3.0/man3/SSL_write/#return-values) · [Probe setup](internal/kernel/kernel_linux.go#L317-L331) · [Probe and copy](bpf/guardrail.bpf.c#L712-L769) · [Go classifier](internal/audit/tls.go) · [Built-in and custom patterns](internal/policy/tls.go)
 
 ```mermaid
 sequenceDiagram
@@ -1004,7 +1006,7 @@ Signed receipts use the shared kernel capture mechanism. The Go daemon signs and
 | `ed25519.Sign` and `ed25519.Verify` | Sign the body hash or verify its signature with a public key | Sign returns signature bytes. Verify returns true or false. Successful verification additionally requires a trusted signer and a valid timeline chain |
 | `os.CreateTemp`, `Write`, `Sync`, and `os.Link` | Create a staged file, write and persist bytes, then publish the final filename | Check each Go error and sync the directory. Publishing a file with an existing name does not replace its contents. Keep buffered data for retry when sealing fails |
 
-The signed artifact can be imported later through `POST /api/receipts`. The API verifies it and uses PostgreSQL `Begin`, `Exec`, and `Commit` to save the index and original bytes together. The HTTP response is an import result, separate from the original kernel verdict. See [the import and database flow](#from-signed-file-to-postgresql-and-the-browser). [Kernel counters](internal/kernel/policy_linux.go#L173) · [Drain boundary](internal/daemon/run_linux.go#L417) · [Recorder](internal/receipt/recorder.go) · [Signer and publication](internal/receipt/signer.go) · [Verifier](internal/receipt/replay.go) · [Database transaction](controlplane/store.go#L73)
+The signed artifact can be imported later through `POST /api/receipts`. The API verifies it and uses PostgreSQL `Begin`, `Exec`, and `Commit` to save the index and original bytes together. The HTTP response is an import result, separate from the original kernel verdict. See [the import and database flow](#from-signed-file-to-postgresql-and-the-browser). [Kernel counters](bpf/events.bpf.h) · [Drain boundary](internal/daemon/run_linux.go#L784) · [Recorder](internal/receipt/recorder.go) · [Signer and publication](internal/receipt/signer.go) · [Verifier](internal/receipt/replay.go) · [Database transaction](controlplane/store.go#L257)
 
 <a name="layer-6-calls-applying-labels-and-authorizing-a-receiver"></a>
 
@@ -1068,4 +1070,4 @@ SQL/NoSQL, application authorization, and reported dependency loads use structur
 4. Go later reads the binary record through `ReadInto`. It decodes `EGRESS_CONNECT`, `BLOCKED_BY_KERNEL`, and `egress_service_allowlist`. If a recent external-input event was reported, the runtime findings detector may add a finding with a link to the denial and a link to that supporting context.
 5. At the end of the capture window, the Go daemon drains available events and seals the JSON. Later, an operator imports it. The console API verifies the chain and signer before storing the summary and original file in PostgreSQL. The reviewer can download the signed original independently of the redacted view.
 
-A returned `EPERM` establishes the application saw a denial from the OS. A matching signed event supplies the observed reason and policy context. If the event was dropped, the application can still receive `EPERM`, but the reviewer may have only the loss counter or separate application evidence. [Lab walkthrough](README.md#run-the-signed-network-incident-demo-on-linux) · [Kernel event construction](bpf/guardrail.bpf.c#L335) · [Go event mapping](internal/audit/event.go#L114)
+A returned `EPERM` establishes the application saw a denial from the OS. A matching signed event supplies the observed reason and policy context. If the event was dropped, the application can still receive `EPERM`, but the reviewer may have only the loss counter or separate application evidence. [Lab walkthrough](README.md#run-the-signed-network-incident-demo-on-linux) · [Kernel event construction](bpf/guardrail.bpf.c#L556) · [Go event mapping](internal/audit/event.go#L114)
