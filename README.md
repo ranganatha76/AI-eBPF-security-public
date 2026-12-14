@@ -799,7 +799,17 @@ Use an approved BusyBox image from your registry if your cluster requires one. T
 
 To view running Pods in **Enroll & Assign → Kubernetes workload**, enable read-only inventory for selected namespaces on each collector. The Helm chart accepts up to four existing namespaces in `collector.inventoryNamespaces` and grants Pod listing only in those namespaces. For a host collector, set `GUARDRAIL_KUBE_NODE` to its Kubernetes node name and `GUARDRAIL_KUBE_INVENTORY_NAMESPACES` to the comma-separated namespace names. Grant its existing Kubernetes API identity permission to list Pods and read namespace metadata in that scope.
 
-The preview filters a node's reported Pods by namespace labels and Pod labels. Coverage joins the API's Pod UID and running container IDs with active collector enrollments. The console flags partial coverage, stale reports, and truncated or unavailable namespace data. Inventory reads do not enroll a running container. The preview includes a Pod-template patch for both Kyverno and NRI enrollment.
+Choose **All workloads** to see labeled and unlabeled Pods, or **AI-labeled workloads** to see Pods labeled `ai-agent=true`. Both views also support namespace and Pod label filters. Coverage joins the API's Pod UID and running container IDs with active collector enrollments. The console flags partial coverage, stale reports, and truncated or unavailable namespace data. Inventory reads do not enroll a running container. The preview includes a Pod-template patch for both Kyverno and NRI enrollment.
+
+#### Enroll running Pods in place
+
+Enable `collector.inPlaceEnrollment: true` in Helm and list approved namespaces in `collector.inventoryNamespaces`. For a host-installed root Kubernetes collector, set `GUARDRAIL_KUBE_ADOPT_NAMESPACES` to a comma-separated list, configure `GUARDRAIL_KUBE_NODE` and the existing Kubernetes API credentials with label access, and grant the collector namespaced Pod listing. This path supports rootful containerd with runc state at `/run/containerd/runc/k8s.io` and systemd-managed cgroup v2. Reserve the namespace for workloads you want eligible for policy and restrict Pod label updates to authorized principals.
+
+In **Enroll & Assign → Kubernetes workload**, choose **Select workload** next to a running Pod, pick a saved policy, review the change, and publish assignments. This works for unlabeled Pods in enabled namespaces. **This Pod** binds to the discovered Pod UID. A Deployment or StatefulSet selection follows that controller's current and future Pods on the selected collector. A namespace or Service can still scope policy through the existing policy controls. Upgrade the control plane and Kubernetes collectors before publishing in-place assignments.
+
+For label-driven enrollment, add `ai-agent: "true"` to an existing Pod in a configured namespace. Use the Pod template to carry the label to replacements. Both flows verify the Pod UID, container scope, and runtime init PID and start time. The coverage table reports how many containers have enrolled.
+
+Coverage starts when policy installation succeeds. Earlier operations and resources already open at that time are outside the initial enforcement guarantee. Use the NRI or RuntimeClass startup hook when protection must apply before the first application instruction. Removing the label stops future in-place enrollment for that Pod. Its attached policy follows the existing enrollment lifecycle until the container exits.
 
 #### Optional enrollment with containerd NRI
 
@@ -807,7 +817,7 @@ On a dedicated Linux node with containerd NRI and its default validator enabled 
 
 1. Configure the collector with verified Kubernetes API identity, the `/sys/fs/cgroup/kubepods.slice` root, and a Kubernetes profile UID. Build the optional plugin from `cmd/guardrail-nri` with Go 1.24 or later and `go build -tags nri_no_wasm`. Install it as `/usr/local/sbin/guardrail-nri`.
 2. On dedicated nodes, merge [the NRI validator configuration](deploy/kubernetes/nri/default-validator.toml) into containerd's configuration. It requires the Guardrail plugin for container creation on those nodes. Install [the NRI service](deploy/kubernetes/nri/guardrail-nri.service) and set `GUARDRAIL_NRI_NAMESPACES` to the comma-separated approved namespaces in `/etc/agent-guardrail/nri.env`. Configure those namespaces on every node eligible to run the workload. Use node placement rules to keep the selected workloads on prepared nodes.
-3. Restart containerd, then enable and start `guardrail-nri.service`. Create a disposable labeled Pod on a prepared node and verify coverage in the console. Stop the plugin briefly on a test node and verify that container creation fails. Recreate existing Pods to enroll them.
+3. Restart containerd, then enable and start `guardrail-nri.service`. Create a disposable labeled Pod on a prepared node and verify coverage in the console. Stop the plugin briefly on a test node and verify that container creation fails. Use in-place enrollment for existing Pods or recreate them to get pre-start enforcement.
 
 #### Optional automatic enrollment with Kyverno
 

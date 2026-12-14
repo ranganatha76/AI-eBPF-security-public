@@ -736,7 +736,9 @@ The launcher or hook fails startup if enrollment fails or the socket is unavaila
 
 **Enrollment preview.** An opted-in collector lists running Pods for its own node in approved namespaces and joins their Pod UIDs and container IDs with live enrollments. The console records the latest snapshot under the existing fleet permissions. It distinguishes confirmed enrollment from missing, incomplete, and stale coverage. [Inventory collector](internal/registration/kubernetes_inventory_linux.go) · [Coverage setup](README.md#preview-kubernetes-coverage)
 
-**Coverage boundary.** Kubernetes enrollment targets rootful containerd with runc and systemd-managed cgroup v2 scopes. Enrollment processes new container starts, including normal container restarts. Workloads already running when the guardrail fails must be recreated after restoring it to reestablish policy. The root loader and OCI runtime remain part of the trusted computing base.
+**In-place enrollment.** When explicitly enabled for a namespace, a root collector reconciles running Pods on its node. A Pod becomes eligible through the opt-in label or an operator-published in-place assignment bound to its Pod UID or a verified controller UID. It verifies the exact Pod UID and container cgroup, matches runc's init start time against the pidfd-pinned process, then installs the same cgroup policy as the startup hook. Enforcement and evidence start at attachment. The startup path remains available for workloads that require protection from their first instruction. [In-place enrollment setup](README.md#enroll-running-pods-in-place)
+
+**Coverage boundary.** Kubernetes enrollment targets rootful containerd with runc and systemd-managed cgroup v2 scopes. Pre-start enrollment processes new container starts, including normal container restarts. Opted-in namespaces can also reconcile eligible running containers after the collector recovers. The root loader and OCI runtime remain part of the trusted computing base.
 
 ### Pillar 3. Enforcement Coverage and Tamper Resistance
 
