@@ -316,7 +316,13 @@ Use **Workloads → Protection → Executable allowlists** to look up rule IDs. 
 
 A confirmed freeze stays in the kernel while the collector is down. On restart, the collector checks `cgroup.events` and a boot-specific cgroup identity before reporting it again. The UI shows the last confirmation separately while fresh verification is unavailable. Collector replacements must preserve the collector ID and its private state under `/var/lib/agent-guardrail/receipts/quarantine-<collector-id>`. The service's own lifecycle must also preserve the target cgroup for the workload to resume in place. A service stopped by systemd's existing `BindsTo` dependency may end its quarantine case when its original cgroup disappears.
 
-Quarantine applies to managed, non-root systemd services in dedicated cgroups under the collector's configured root. Use root-controlled, non-delegated cgroups. Keep the originally enrolled process alive for in-place recovery. A host reboot or cgroup replacement ends the old target's identity. [Linux cgroup v2 freezer semantics](https://docs.kernel.org/admin-guide/cgroup-v2.html#core-interface-files)
+Managed systemd quarantine applies to non-root services in dedicated cgroups under the collector's configured root. Use root-controlled, non-delegated cgroups. Keep the originally enrolled process alive for in-place recovery. A host reboot or cgroup replacement ends the old target's identity. [Linux cgroup v2 freezer semantics](https://docs.kernel.org/admin-guide/cgroup-v2.html#core-interface-files)
+
+### Quarantine an automatically discovered agent
+
+Open **Workloads → Discovered agents → Manage policy**. **Quarantine workload** is available when the collector verifies that an enrolled, non-root agent and its descendants occupy a dedicated, root-controlled cgroup v2 with no nested cgroups. The collector checks again before freezing the group. A shared group displays an explanation, and its processes continue running.
+
+Use **Release quarantine** on the workload or in **Workloads → Quarantines**. After a collector restart, keep discovery enabled so the collector can re-enroll the original agent and verify its process tracking before resuming it. The freeze applies to the original cgroup and process instance.
 
 ### Keep systemd workload enforcement active during collector replacement
 
