@@ -732,6 +732,10 @@ Root-managed UID/destination policy → install maps and enroll
 
 The launcher or hook fails startup if enrollment fails or the socket is unavailable. The Kubernetes hook does not grant write access to cgroup migration or configuration controls. Keep the host registration socket out of workload containers and enforce Restricted Pod Security Admission in the namespaces you enroll. A node can start the daemon before Kubernetes creates its cgroup subtree. The server opens and validates that subtree at container enrollment time. [Launcher](internal/registration/launch_linux.go), [Container enrollment](internal/registration/oci_linux.go), [Deployment guide](README.md#start-a-single-server-workload-without-an-sdk)
 
+**Optional NRI enrollment.** On dedicated nodes, an opt-in containerd NRI plugin adds the same hook when a new container belongs to a Pod labeled `ai-agent: "true"` in an administrator-approved namespace. The default validator requires the plugin for container creation on those nodes. The hook still authenticates the collector and verifies the container before allowing startup. [NRI configuration](deploy/kubernetes/nri) · [Setup](README.md#optional-enrollment-with-containerd-nri)
+
+**Enrollment preview.** An opted-in collector lists running Pods for its own node in approved namespaces and joins their Pod UIDs and container IDs with live enrollments. The console records the latest snapshot under the existing fleet permissions. It distinguishes confirmed enrollment from missing, incomplete, and stale coverage. [Inventory collector](internal/registration/kubernetes_inventory_linux.go) · [Coverage setup](README.md#preview-kubernetes-coverage)
+
 **Coverage boundary.** Kubernetes enrollment targets rootful containerd with runc and systemd-managed cgroup v2 scopes. Enrollment processes new container starts, including normal container restarts. Workloads already running when the guardrail fails must be recreated after restoring it to reestablish policy. The root loader and OCI runtime remain part of the trusted computing base.
 
 ### Pillar 3. Enforcement Coverage and Tamper Resistance
