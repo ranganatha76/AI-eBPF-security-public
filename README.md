@@ -352,7 +352,7 @@ The kernel compares the deadline with Linux boot time on each covered operation.
 
 ### Set up your first monitored workload
 
-Use **Create Policy** to save a profile and **Add Linux Host** to connect a collector if you need one. Open **Enroll & Assign** to enroll a running process or assign an existing workload its own policy. Use **Workloads** to review protection and evidence or open its **Setup guide** for a walkthrough. A collector-reported revision confirms the policy applied. A verified receipt records what happened during a completed workload session.
+In the sidebar’s **Setup** group, use **Create Policy** to publish a profile. The next step opens **Add Linux Host** if no hosts are registered, or **Enroll & Assign** if you already have a host. Guardrail carries the profile forward and preselects a host when it can identify one. After a new host checks in, continue to enrollment from its setup panel. Under **Operations → Workloads**, check the host, applied policy, and latest matching signed evidence, or open **Setup guide** for a walkthrough.
 
 Under **Enroll & Assign → Enroll a workload**, choose the method for that workload.
 
@@ -371,7 +371,7 @@ The override uses the discovery enrollment’s random identifier rather than the
 
 ### Assign a full policy profile to a workload
 
-Open **Enroll & Assign**, select a Linux host, and choose **Assign a policy**. Choose a discovered agent, a manually enrolled process, a systemd service unit, or a Kubernetes selector. Select a saved policy profile, then choose **Set assignment → Publish assignments**. The console shows the revision the collector actually applied. Remove the assignment and publish again to restore the collector default.
+Open **Enroll & Assign**, select a Linux host, and choose **Assign a policy**. Choose a discovered agent, a manually enrolled process, a systemd service unit, or a Kubernetes selector. Select a saved policy profile, then choose **Review assignment** to confirm the host, workload, and policy before publishing. After publication, the console shows whether the collector acknowledged the assignment and which policy revision it reports for the workload. Remove the assignment, review, and publish again to restore the collector default.
 
 Under **Workloads → Manual enrollments**, choose a process to review its protection, rollout, or evidence. Choose **Assign profile** on an active PID row to open its profile assignment. You can also select **Manually enrolled process** in the collector’s workload assignments. The profile covers that process and its descendants until its root exits. UID enrollments use the collector’s default profile.
 
