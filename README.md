@@ -1398,6 +1398,8 @@ Guardrail automatically links trace spans to the workload timeline when standard
 
 Open **Workloads → Activity → Workload trace timeline** to see matched spans. Guardrail keeps up to seven days and the latest 4,096 spans per workload. The metadata is supplied by the exporter and intended for investigation. Kernel decisions remain in signed execution receipts.
 
+Open an enrolled workload and choose **Agent Runs** to review a completed execution receipt or a running checkpoint. The timeline combines recorded commands, file operations, gateway and SDK calls, and policy decisions with available OTLP spans. A shared gateway trace ID links application spans more directly. Spans matched by workload and time overlap provide context and can include concurrent activity. Events from older receipts may appear with sequence numbers and no wall-clock time. The timeline uses the redacted receipt view and lets readers open the original event in the signed evidence.
+
 ##### Verify OCSF findings
 
 Bundled exports are signed with a dedicated Ed25519 key. For an external installation, generate an Ed25519 PEM key and mount it read-only using `GUARDRAIL_OCSF_SIGNING_KEY_FILE`. Download the verification key in **Settings → Integrations** and distribute it to the receiving system through a trusted channel. Preserve the original export at the receiver for independent checking.
