@@ -519,7 +519,7 @@ The installer verifies the signed `.deb`, enrolls the host, starts the systemd s
    ```
 
    Enrollment verifies access to the assigned profile, writes `/etc/agent-guardrail/collector.json` as root with mode `0600`, and enables and starts the systemd service. Run the same enrollment command to retry a failed startup. A different credential requires an explicit identity replacement. Remove the downloaded copy when finished.
-4. Under **Hosts**, open **Host diagnostics** to see the collector binary version, kernel, and applied default-profile modes. An offline host shows its last report. For scoped profiles and exceptions, open the individual workload.
+4. Under **Hosts**, open **Linux fleet readiness** to compare collector and Debian package versions, kernel prerequisites, bpffs, and enforcement continuity. **Host diagnostics** shows the applied default-profile modes. An offline host shows its last report. For scoped profiles and exceptions, open the individual workload.
 
 For automation, use `sudo guardrail doctor --json`. It checks BTF, BPF LSM, cgroup v2, bpffs, local collector readiness, credential file permissions, and authenticated access to the assigned policy. The profile shown by the control-plane check is the assigned revision. The collector's applied revision appears in the console. For a custom service, pass `--collector-config /path/to/collector.json` and `--socket /path/to/agent.sock`.
 
@@ -530,6 +530,16 @@ Upgrade the control plane first so it accepts the new diagnostics fields. Run `s
 To restore a previous supported version, run `sudo guardrail-install-package --allow-downgrade PACKAGE SIGNATURE_BUNDLE`. A binary rollback keeps the current control-plane assignment. Roll back an incompatible policy revision in **Policies → Rollout** before starting the older collector. Keep the last verified package and bundle available.
 
 For in-place enforcement continuity on supported systemd workloads, set `GUARDRAIL_PRESERVE_ENFORCEMENT=1` in the root-owned `/etc/agent-guardrail/collector.env` before initial enrollment. This requires a dedicated managed cgroup root, mounted bpffs, and systemd workloads that stay running independently of the collector. See [enforcement continuity](#keep-systemd-workload-enforcement-active-during-collector-replacement) for its scope, state paths, and decommissioning steps. Decommission pinned enforcement before removing the package.
+
+For a canary, choose a protected systemd service that is already running on one host with enforcement continuity enabled. Keep the installed release package and its bundle alongside the candidate. Run the wrapper from a trusted checkout or use `/usr/sbin/guardrail-canary-upgrade` from the package.
+
+```sh
+sudo ./deploy/packages/canary-upgrade.sh my-workload.service \
+  candidate.deb candidate.deb.sigstore.json \
+  previous.deb previous.deb.sigstore.json
+```
+
+The wrapper verifies both bundles before installing anything and checks that the rollback package matches the installed version. It checks local collector readiness, authenticated policy retrieval, continuity configuration, and the workload's main PID and start time. A failed canary attempts to restore the previous package and exits nonzero. Verify a representative denied action and a newly delivered signed receipt before promoting to another host.
 
 #### Container host with Docker
 
@@ -814,6 +824,23 @@ For label-driven enrollment, add `ai-agent: "true"` to an existing Pod in a conf
 For short Jobs and CronJobs, add the workload controller UID to an assignment before starting it. Put `ai-agent: "true"` in the Job's Pod template or in the CronJob's `spec.jobTemplate.spec.template.metadata.labels`, and use Kyverno or NRI for the pre-start hook. Use a suspended Job during setup so the collector can acknowledge the assignment before any Pods start.
 
 Coverage starts when policy installation succeeds. Earlier operations and resources already open at that time are outside the initial enforcement guarantee. Use the NRI or RuntimeClass startup hook when protection must apply before the first application instruction. Removing the opt-in label stops label-driven enrollment for future containers in that Pod. A published in-place assignment remains an independent enrollment trigger. The collector reconciles policy assignments for containers that are already enrolled.
+
+#### Upgrade Kubernetes collectors one node at a time
+
+Upgrade the console first. The collector pilot uses fresh inventory from a rollout namespace with at least one fully covered Pod per node. Both the running DaemonSet and the target must use signed Guardrail release digests. Run the tool from an operator machine with `kubectl`, `cosign`, and Python 3. Use a private token file with read access to the selected collectors. The Kubernetes context needs to read the cluster identity and collector Pods, patch the collector DaemonSet, and delete collector Pods in its namespace.
+
+```sh
+./deploy/kubernetes/upgrade-collectors.py \
+  --context prod-cluster --namespace guardrail --daemonset guardrail-collector \
+  --image "$(cat agent-guardrail.image)" --console https://guardrail.example.com \
+  --token-file ~/.config/guardrail/rollout-reader.token \
+  --watch-namespace canary --timeout 180 \
+  --collector node-a=FIRST_COLLECTOR_ID --collector node-b=SECOND_COLLECTOR_ID
+```
+
+Pass one `--collector` for every DaemonSet node, in the order you want to upgrade. The tool locks the DaemonSet, switches it to `OnDelete`, and replaces one collector Pod at a time. It waits for an inventory report received after the replacement is Ready, then checks each previously covered Pod's UID, container coverage, applied profile, and restart count. Coverage is unconfirmed while waiting. A timeout leaves later nodes untouched. Kubernetes collector shutdown can restart enrolled containers. Use `--allow-workload-restarts` only during an approved maintenance window. Each original Pod must still recover coverage. **Enroll & Assign → Kubernetes workload** shows the reported container restart counts alongside coverage.
+
+To roll back a healthy or partially upgraded DaemonSet, run the same command with the previous signed digest. Nodes already running that digest retain their collector Pods. If a collector is stuck in an unready state, keep the DaemonSet on `OnDelete`, verify the previous digest, restore it in the DaemonSet template, and replace only the affected collector Pod. Verify its coverage before resuming. Coordinate any Helm or GitOps reconciliation so it does not change the template during the rollout. If a terminated operator process left the rollout lock, confirm it has exited before removing the `guardrail.inetlens.io/collector-rollout` DaemonSet annotation.
 
 #### Optional enrollment with containerd NRI
 
