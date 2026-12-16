@@ -214,6 +214,29 @@ Inspection covers plaintext JSON prompt requests to Chat Completions and Respons
 
 Decision Inspector shows the action and detected categories. The gateway does not record matched values or tool response bodies. Configuring prompt protection also suppresses prompt body capture in signed receipts. Upgrade the control plane and collectors before their gateways, then publish the policy to upgraded workloads.
 
+### Trace delegated identities
+
+Open **Workloads → Agent Runs** and choose a run. **Delegated identity** shows the application-reported user, agent, and sub-agents alongside the verified Linux or Kubernetes workload enrollment and its gateway mTLS identity fingerprint. The signed decision identifies the target, operation, and applied policy revision. A scope expansion flags a label added at an adjacent reported handoff or at the downstream credential boundary.
+
+An application can report identity context when it asks the enrolled process for gateway headers. Supply a stable opaque user reference after authenticating the user in the application. The collector converts it to a keyed fingerprint before issuing the short-lived context. The reference itself is not written to receipts, and the fingerprint can change after a collector restart.
+
+```python
+headers = sdk.gateway_headers(
+    "spiffe://example.com/release-agent",
+    delegation={
+        "user": {"ref": "user-7df4", "scopes": ["repository:read"]},
+        "agent": {"ref": "release-agent", "scopes": ["repository:read"]},
+        "sub_agents": [
+            {"ref": "review-agent", "scopes": ["repository:read"]},
+        ],
+    },
+)
+```
+
+For a gateway listener using `-upstream-authorization-file`, set `-upstream-credential-ref release-service` and optionally `-upstream-credential-scopes '["repository:read","repository:write"]'`. Use an inventory label for the credential reference and keep actual credentials in the private authorization file. This example shows `repository:write` added at the downstream credential boundary.
+
+Use the same literal permission vocabulary for reported delegation and configured credential scopes. Each identity can report up to six labels, and a context can carry up to two sub-agents. Omit scopes when unknown and supply an empty list when the effective set is empty. Scope inventories are application or operator declarations, with no live introspection of OAuth tokens, provider IAM roles, or upstream acceptance. An expansion is an audit finding and does not grant permissions. User and logical agent references are application-reported, while the collector verifies the enrollment that requested the context. A one-time approval remains bound to the delegation used to request it. Upgrade the control plane and collectors before their gateways, then update applications that supply delegation metadata.
+
 ### Track agent tooling
 
 Open **Agent Tooling** to search and filter MCP servers, plugins, skills, and hooks by collector, type, and approval status. Operators can register a source, version or digest, and owner on collectors they manage. Each registered version starts in **Pending review**. Approvers can record a decision and note. Guardrail adds registration, owner changes, and review decisions to the fleet audit log.
@@ -1449,6 +1472,10 @@ Open **Workloads → Activity → Workload trace timeline** to see matched spans
 Open an enrolled workload and choose **Agent Runs** to review a completed execution receipt or a running checkpoint. The timeline combines recorded commands, file operations, gateway and SDK calls, and policy decisions with available OTLP spans. A shared gateway trace ID links application spans more directly. Spans matched by workload and time overlap provide context and can include concurrent activity. Events from older receipts may appear with sequence numbers and no wall-clock time. The timeline uses the redacted receipt view and lets readers open the original event in the signed evidence.
 
 Choose **Inspect decision** in **Agent Runs** or a receipt’s **Evidence timeline**. The inspector shows the recorded outcome and rule, the process and its ancestry when the receipt captures them, and the signed event’s reference. Gateway evidence identifies the enrolled workload, while a kernel event can identify the process that attempted the action. Older receipts can lack a recorded rule or reason. Upgrade the control plane before collectors that record gateway match reasons in signed receipts.
+
+**Sensitive data movement** in **Agent Runs** and the signed receipt shows classified file exposure, observed file reads and writes, classified network source attempts, and outbound decisions with destinations and sensitivity labels. Positive file I/O links to the earlier classification of the same recorded file identity. The view uses receipt-local file numbers and keeps paths and payloads out of the console.
+
+For an inspected model prompt admitted with its original content, the gateway can sign a separate transfer event after it fully writes the request and receives a successful response over verified HTTPS. The transfer links to the original signed decision. Kernel connect and send events show a block, a would-block, or an unverified transfer. Kernel classification applies to the enrollment and cannot establish which bytes reached a destination. A verified gateway transfer establishes the request and HTTPS response, with upstream processing and storage outside that evidence. Use supported prompt protection in Monitor mode to record verified transfers of matched prompts. Upgrade the control plane and collector before their gateways to receive the new delivery evidence.
 
 **Behavior drift** in **Agent Runs** compares signed observations with up to five completed runs from the prior 30 days. It requires at least two verified baselines with complete capture from the same workload scope, signer, and collector when registered. It flags new tool calls, executable names, destinations, enrollment UIDs, gateway identity fingerprints, and sensitive-data categories by operation. Blocked and would-deny attempts are compared separately from recorded activity. Use the event link to inspect the evidence. The comparison uses signed metadata and excludes raw payloads and file paths. Identity comparisons need prior receipts that record the same type of identity. Upgrade the control plane before collectors that record enrollment and gateway identities for drift.
 
