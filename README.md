@@ -186,6 +186,12 @@ Open **Agent Tooling** to search and filter MCP servers, plugins, skills, and ho
 
 Verified completed receipts from connected collectors add MCP server names and link to the signed gateway evidence. Gateway receipts report the server name, so register the installed source and version before approving it. Plugin, skill, and hook entries come from operator registration. Approval is inventory metadata, and gateway policy controls runtime access.
 
+### Review MCP tool changes
+
+Open **Agent Tooling → MCP tool changes** after a connected collector delivers a completed receipt containing a gateway tool listing. Guardrail fingerprints each tool’s description and input schema from successful JSON `tools/list` responses. The gateway also records the verified HTTPS endpoint and upstream TLS public key fingerprint. JSON object key order and whitespace do not affect schema fingerprints. The review view shows fingerprints and links to the signed receipt without storing descriptions, schemas, or tool arguments in the inventory.
+
+An updated definition returns to **Pending review** and retains the last approved fingerprints for comparison. An approver can approve or reject the observed revision, and Guardrail rejects stale review submissions. This capture path supports JSON responses up to 256 KiB with up to 128 tools per response. Gateway policy controls runtime access. Upgrade the control plane and collector before enabling capture with the updated gateway.
+
 ### Bind network egress to a workload
 
 Under **Policies → Network egress → Workload egress bindings**, choose **Add rule**. Select the enrolled systemd unit or exact Kubernetes namespace and Pod name, then enter its allowed destinations and optional protocol and port restrictions. **Review changes → Publish revision** sends the saved profile to assigned collectors. Use **Advanced JSON** to import or edit the same rules in bulk. A binding sets the egress destinations and services for an enrolled workload even when another workload on the same collector runs as the same UID.
