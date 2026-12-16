@@ -1477,6 +1477,65 @@ Choose **Inspect decision** in **Agent Runs** or a receipt’s **Evidence timeli
 
 For an inspected model prompt admitted with its original content, the gateway can sign a separate transfer event after it fully writes the request and receives a successful response over verified HTTPS. The transfer links to the original signed decision. Kernel connect and send events show a block, a would-block, or an unverified transfer. Kernel classification applies to the enrollment and cannot establish which bytes reached a destination. A verified gateway transfer establishes the request and HTTPS response, with upstream processing and storage outside that evidence. Use supported prompt protection in Monitor mode to record verified transfers of matched prompts. Upgrade the control plane and collector before their gateways to receive the new delivery evidence.
 
+### Guard npm package installs
+
+Run the Guardrail package proxy at an approved HTTPS endpoint for your runners. The first version serves public npm downloads from `registry.npmjs.org`. It removes known-bad versions from package metadata and checks every tarball request, including downloads pinned in a lockfile. The optional minimum age uses npm's per-version publish time. If an age policy is active, a version with a missing, invalid, or future publish time is blocked. Tags pointing to blocked versions are removed, so jobs can use an explicitly pinned approved version.
+
+```sh
+go build -o guardrail-package-proxy ./cmd/guardrail-package-proxy
+./guardrail-package-proxy -listen 10.0.0.20:8446 \
+  -origin https://packages.example.internal:8446 \
+  -tls-cert /etc/guardrail/package-proxy.crt \
+  -tls-key /etc/guardrail/package-proxy.key \
+  -advisories /etc/guardrail/osv.json -minimum-age 24h
+```
+
+Use an operator-managed OSV snapshot with explicit `affected[].versions` for the `npm` ecosystem, including scoped names such as `@example/helper`. An empty array is valid when you want the age policy alone. Refresh the snapshot from your trusted source and restart the proxy to load it. Set `-minimum-age 0` to disable the age rule. Run the proxy as a dedicated non-root user on a runner-only network or set `-client-ca` to require client certificates. Direct denials log the package, version, reason, and advisory ID when available.
+
+Configure npm on the runner and use a fresh cache for each protected job so cached artifacts are evaluated against current policy. Use lockfiles that resolve to this proxy or npm's default registry, which npm can map to the configured registry. When the server certificate uses a private CA, configure npm's `cafile` with that CA.
+
+```sh
+export npm_config_registry=https://packages.example.internal:8446
+export npm_config_cache="$(mktemp -d)"
+trap 'rm -rf -- "$npm_config_cache"' EXIT
+npm ci --no-audit
+```
+
+Use the runner's enforced egress policy to allow the proxy and deny direct registry and alternate download routes for the dependency-install workload. Preview the egress policy before enforcement. Local archives, shared caches, preinstalled modules, bundled dependencies, Git URLs, and other registries are outside the proxy's inspection. This endpoint supports read-only metadata and tarball downloads. It uses the configured advisory snapshot and package age as its decision inputs.
+
+#### View package decisions in the console
+
+Associate the proxy with a registered collector on the control plane. Generate a dedicated reporting credential on the proxy host and keep the file readable only by the proxy account.
+
+```sh
+umask 077
+printf 'gr_pkg_%s' "$(openssl rand -hex 32)" > package-proxy.token
+sha256sum package-proxy.token
+```
+
+On the console API, set `GUARDRAIL_PACKAGE_PROXIES` to a JSON object keyed by proxy name. Supply the registered collector's full ID and the SHA-256 digest of the token file.
+
+```json
+{
+  "runner-packages": {
+    "collector_id": "REPLACE_WITH_REGISTERED_COLLECTOR_ID",
+    "token_sha256": "REPLACE_WITH_TOKEN_SHA256"
+  }
+}
+```
+
+Restart the API to load this configuration. Add these flags to the proxy start command. If the console uses a private CA, also supply `-console-ca` with the trusted CA file.
+
+```text
+-console https://guardrail.example.internal
+-proxy-name runner-packages
+-console-token-file /etc/guardrail/package-proxy.token
+```
+
+Open **Operations → Package Guard** and filter by outcome, package, version, advisory, or proxy. The console records completed proxy downloads and direct tarball requests blocked by policy and keeps them for seven days. Fleet access follows the configured collector. Metadata filtering can make a version unavailable before npm requests its tarball, so it does not create a download decision. An allowed download confirms that the proxy transferred an artifact. The package manager reports its own installation result.
+
+The proxy keeps blocking requests when the console is unavailable. It logs blocks locally and retries console delivery from a bounded memory queue. A long outage, a full queue, or a proxy restart can leave gaps in the console history. Protect local proxy logs as operational evidence.
+
 **Behavior drift** in **Agent Runs** compares signed observations with up to five completed runs from the prior 30 days. It requires at least two verified baselines with complete capture from the same workload scope, signer, and collector when registered. It flags new tool calls, executable names, destinations, enrollment UIDs, gateway identity fingerprints, and sensitive-data categories by operation. Blocked and would-deny attempts are compared separately from recorded activity. Use the event link to inspect the evidence. The comparison uses signed metadata and excludes raw payloads and file paths. Identity comparisons need prior receipts that record the same type of identity. Upgrade the control plane before collectors that record enrollment and gateway identities for drift.
 
 ##### Verify OCSF findings
