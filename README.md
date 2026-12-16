@@ -1536,6 +1536,16 @@ Open **Operations → Package Guard** and filter by outcome, package, version, a
 
 The proxy keeps blocking requests when the console is unavailable. It logs blocks locally and retries console delivery from a bounded memory queue. A long outage, a full queue, or a proxy restart can leave gaps in the console history. Protect local proxy logs as operational evidence.
 
+### Investigate an incident and verify deployment
+
+Open an incident under **Incidents** and use **Incident case** to enter an owner, record the remediation plan, and track its status. Put the case in **Awaiting verification** and save the exact policy name and revision before collecting proof. Use the existing policy rollout and workload assignment controls to deploy the revision.
+
+After deployment, use a completed signed receipt for a run started after the plan was saved. Enter its ID and select **Verify deployment**. Guardrail checks the archived signature and collector attribution, the same workload identity and Pod UID when present, and the exact applied policy digest and revision. An operator can reopen a verified case. The receipt records deployment on that workload. Confirm behavior separately when the remediation requires a specific runtime outcome.
+
+### Export coverage and open risks
+
+Open **Operations → Coverage & risk** to review stale collectors, reported workload protection gaps, uncovered running Kubernetes containers, and open incident risks. The report uses the current fleet scope and includes case owners, recommended actions, and evidence links. **Export JSON** downloads the displayed snapshot with absolute links back to Guardrail. The console marks reports that reach an inventory or result limit. A case's owner is an operator-entered name or team label.
+
 **Behavior drift** in **Agent Runs** compares signed observations with up to five completed runs from the prior 30 days. It requires at least two verified baselines with complete capture from the same workload scope, signer, and collector when registered. It flags new tool calls, executable names, destinations, enrollment UIDs, gateway identity fingerprints, and sensitive-data categories by operation. Blocked and would-deny attempts are compared separately from recorded activity. Use the event link to inspect the evidence. The comparison uses signed metadata and excludes raw payloads and file paths. Identity comparisons need prior receipts that record the same type of identity. Upgrade the control plane before collectors that record enrollment and gateway identities for drift.
 
 ##### Verify OCSF findings
