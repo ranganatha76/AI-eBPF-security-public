@@ -188,6 +188,14 @@ Each scope requires every configured argument and accepts only those arguments. 
 
 Upgrade the control plane and collectors before updating the gateway. Scoped calls require a gateway that relays the same argument object it forwards upstream.
 
+### Require one-time approval for an MCP action
+
+In **Policies → AI & MCP Gateway → MCP argument scopes**, list the eligible values under **Approved values** and copy the high-risk subset into **Values that require approval**. For example, allow `dev/config` and `prod/config` on an `edit_config` tool, then require approval for `prod/config`. For a field such as replacement text, choose **Text requiring approval** and leave both value lists empty. Every call with that field requires review of the proposed text. Keep an exact scope on the resource identifier. Use **Enforce** to hold the call. **Monitor** records that an action would require approval and forwards it.
+
+A held call returns HTTP 409 with a `Guardrail-Approval` response header. A fleet approver for the collector opens **Action Approvals**, reviews the exact request arguments, then approves once or rejects it. After approval reaches the collector, the client retries the same MCP request with the original JSON-RPC ID, MCP session headers, and the returned `Guardrail-Approval` request header. The client may refresh its enrollment token for the same running workload. The approval expires five minutes after the initial request and is consumed before forwarding. A request with changed arguments, a changed policy revision, or a different workload requires its own approval. An upstream failure after forwarding also requires a fresh approval for another attempt.
+
+This workflow requires a managed collector. Upgrade the control plane and collector before the gateway, then publish approval rules to upgraded collectors. The approval queue temporarily holds the exact arguments for authorized reviewers, even when receipt body capture is off. Use tools whose approval arguments can be shared with those reviewers. The console audits the review and the signed gateway receipt records the approval ID and enforcement outcome. Gateway or collector restarts require a fresh request.
+
 ### Track agent tooling
 
 Open **Agent Tooling** to search and filter MCP servers, plugins, skills, and hooks by collector, type, and approval status. Operators can register a source, version or digest, and owner on collectors they manage. Each registered version starts in **Pending review**. Approvers can record a decision and note. Guardrail adds registration, owner changes, and review decisions to the fleet audit log.
