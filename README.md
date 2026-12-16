@@ -180,6 +180,12 @@ Open **Policies → AI & MCP Gateway** in the workload’s profile. Add the targ
 5. After the collector seals and delivers the receipt, open **Incidents → Signed receipts**, select the receipt, and choose **Evidence timeline → AI & MCP Gateway**. Each supported decision records the enrollment PID, provider or server, model or tool or action, and applied profile revision. The console keeps request bodies out of the timeline. To include short JSON request bodies in the downloadable signed artifact, enable **Include request bodies in signed receipts** and start the listener with `-capture-payloads`. Calls require active signed receipt capture. The gateway stops forwarding if capture is paused or the session reaches its receipt event limit. Configure collector receipt delivery and bind its signing public key to show gateway evidence automatically in the console. Use TLS audit settings separately to control kernel-side sampling.
 
 
+### Track agent tooling
+
+Open **Agent Tooling** to search and filter MCP servers, plugins, skills, and hooks by collector, type, and approval status. Operators can register a source, version or digest, and owner on collectors they manage. Each registered version starts in **Pending review**. Approvers can record a decision and note. Guardrail adds registration, owner changes, and review decisions to the fleet audit log.
+
+Verified completed receipts from connected collectors add MCP server names and link to the signed gateway evidence. Gateway receipts report the server name, so register the installed source and version before approving it. Plugin, skill, and hook entries come from operator registration. Approval is inventory metadata, and gateway policy controls runtime access.
+
 ### Bind network egress to a workload
 
 Under **Policies → Network egress → Workload egress bindings**, choose **Add rule**. Select the enrolled systemd unit or exact Kubernetes namespace and Pod name, then enter its allowed destinations and optional protocol and port restrictions. **Review changes → Publish revision** sends the saved profile to assigned collectors. Use **Advanced JSON** to import or edit the same rules in bulk. A binding sets the egress destinations and services for an enrolled workload even when another workload on the same collector runs as the same UID.
