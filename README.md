@@ -1400,6 +1400,8 @@ Open **Workloads → Activity → Workload trace timeline** to see matched spans
 
 Open an enrolled workload and choose **Agent Runs** to review a completed execution receipt or a running checkpoint. The timeline combines recorded commands, file operations, gateway and SDK calls, and policy decisions with available OTLP spans. A shared gateway trace ID links application spans more directly. Spans matched by workload and time overlap provide context and can include concurrent activity. Events from older receipts may appear with sequence numbers and no wall-clock time. The timeline uses the redacted receipt view and lets readers open the original event in the signed evidence.
 
+Choose **Inspect decision** in **Agent Runs** or a receipt’s **Evidence timeline**. The inspector shows the recorded outcome and rule, the process and its ancestry when the receipt captures them, and the signed event’s reference. Gateway evidence identifies the enrolled workload, while a kernel event can identify the process that attempted the action. Older receipts can lack a recorded rule or reason. Upgrade the control plane before collectors that record gateway match reasons in signed receipts.
+
 ##### Verify OCSF findings
 
 Bundled exports are signed with a dedicated Ed25519 key. For an external installation, generate an Ed25519 PEM key and mount it read-only using `GUARDRAIL_OCSF_SIGNING_KEY_FILE`. Download the verification key in **Settings → Integrations** and distribute it to the receiving system through a trusted channel. Preserve the original export at the receiver for independent checking.
