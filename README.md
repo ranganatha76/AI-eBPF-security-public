@@ -206,6 +206,14 @@ The model output budget requires an explicit positive request cap. Responses use
 
 Enforce mode cancels in-flight gateway requests at the run deadline, and tracked requests have a 90-second gateway timeout when the failure limit is active. Cancellation closes the gateway request. An upstream server may continue work it already accepted. OpenAI background requests are blocked when duration, failure, or output budget limits require synchronous execution. Local commands and process lifetime are controlled separately. Decision Inspector identifies the limit that blocked a call. Upgrade the control plane and collectors before their gateways, then publish run limits to upgraded workloads.
 
+### Protect model prompts and MCP tool outputs
+
+Open **Policies → AI & MCP Gateway → Prompt and tool-output protection**. Choose Monitor, Block, or Redact independently for model prompts and MCP tool outputs. Select credentials, email addresses, or checksum-valid payment card numbers. Credential detection looks for recognizable tokens, bearer values, private keys, and known credential field names. Monitor records categories and forwards the original. Block prevents forwarding. Redact replaces matched text with `[REDACTED]` while preserving the JSON structure. Put the gateway in **Enforce** to apply blocking and redaction.
+
+Inspection covers plaintext JSON prompt requests to Chat Completions and Responses, including requests that ask the model to stream its response. Tool-output inspection covers single JSON-RPC responses to MCP tool calls. It does not inspect streaming MCP responses, model responses, tool arguments, headers, or direct connections. Each inspected body is limited to 256 KiB. In Block and Redact modes, uninspectable payloads such as encoded attachments, unsupported response formats, oversized bodies, or invalid JSON are blocked. Redact also blocks matches in fields it cannot safely rewrite, such as JSON keys and protocol identifiers. The detectors match known patterns inside individual values and do not decode arbitrary encodings or join split values.
+
+Decision Inspector shows the action and detected categories. The gateway does not record matched values or tool response bodies. Configuring prompt protection also suppresses prompt body capture in signed receipts. Upgrade the control plane and collectors before their gateways, then publish the policy to upgraded workloads.
+
 ### Track agent tooling
 
 Open **Agent Tooling** to search and filter MCP servers, plugins, skills, and hooks by collector, type, and approval status. Operators can register a source, version or digest, and owner on collectors they manage. Each registered version starts in **Pending review**. Approvers can record a decision and note. Guardrail adds registration, owner changes, and review decisions to the fleet audit log.
