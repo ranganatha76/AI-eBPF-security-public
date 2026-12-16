@@ -196,6 +196,16 @@ A held call returns HTTP 409 with a `Guardrail-Approval` response header. A flee
 
 This workflow requires a managed collector. Upgrade the control plane and collector before the gateway, then publish approval rules to upgraded collectors. The approval queue temporarily holds the exact arguments for authorized reviewers, even when receipt body capture is off. Use tools whose approval arguments can be shared with those reviewers. The console audits the review and the signed gateway receipt records the approval ID and enforcement outcome. Gateway or collector restarts require a fresh request.
 
+### Set gateway run limits
+
+Open **Policies → AI & MCP Gateway → Run limits and loop detection**. Set a maximum for tool calls, model calls, upstream failures, duration, or reserved model output tokens. Limits follow the signed workload enrollment across gateway listeners. A duration limit uses the enrollment start time. Call and failure counters start when limits are enabled for the enrollment and are held in the collector for that run. Use **Enforce** to stop forwarding calls that exceed a limit and **Monitor** to record would-deny decisions.
+
+Tool counts include MCP tool calls, Jira actions, and Confluence actions. MCP session setup, tool listing, and other protocol housekeeping are outside those counts. The failure limit counts failed HTTP requests, transport failures, and error results recognized in bounded JSON or server-sent events. In-flight calls reserve failure allowance until the gateway reports their outcome. If an outcome never reaches the collector, it counts as a failure after two minutes. The failure limit applies across tools and models within the enrollment.
+
+The model output budget requires an explicit positive request cap. Responses uses `max_output_tokens`. Chat Completions uses `max_completion_tokens` or the legacy `max_tokens`, multiplied by `n` when multiple choices are requested. Guardrail reserves the declared maximum before forwarding and does not refund unused reservations. This bounds requested model output where the upstream honors those fields. Input tokens, provider charges, and usage through direct connections are outside this budget.
+
+Enforce mode cancels in-flight gateway requests at the run deadline, and tracked requests have a 90-second gateway timeout when the failure limit is active. Cancellation closes the gateway request. An upstream server may continue work it already accepted. OpenAI background requests are blocked when duration, failure, or output budget limits require synchronous execution. Local commands and process lifetime are controlled separately. Decision Inspector identifies the limit that blocked a call. Upgrade the control plane and collectors before their gateways, then publish run limits to upgraded workloads.
+
 ### Track agent tooling
 
 Open **Agent Tooling** to search and filter MCP servers, plugins, skills, and hooks by collector, type, and approval status. Operators can register a source, version or digest, and owner on collectors they manage. Each registered version starts in **Pending review**. Approvers can record a decision and note. Guardrail adds registration, owner changes, and review decisions to the fleet audit log.
