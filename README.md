@@ -180,6 +180,14 @@ Open **Policies → AI & MCP Gateway** in the workload’s profile. Add the targ
 5. After the collector seals and delivers the receipt, open **Incidents → Signed receipts**, select the receipt, and choose **Evidence timeline → AI & MCP Gateway**. Each supported decision records the enrollment PID, provider or server, model or tool or action, and applied profile revision. The console keeps request bodies out of the timeline. To include short JSON request bodies in the downloadable signed artifact, enable **Include request bodies in signed receipts** and start the listener with `-capture-payloads`. Calls require active signed receipt capture. The gateway stops forwarding if capture is paused or the session reaches its receipt event limit. Configure collector receipt delivery and bind its signing public key to show gateway evidence automatically in the console. Use TLS audit settings separately to control kernel-side sampling.
 
 
+### Restrict MCP tool arguments
+
+In **Policies → AI & MCP Gateway**, allow the server and tool under **MCP servers**, then add one or more **MCP argument scopes** for that pair. Enter the exact top-level argument name used by the tool, choose Project, Repository, Path, or Resource, and list the approved string values. For example, a repository-reading tool can require both `repository` equal to `platform/release` and `path` equal to `docs/runbook.md`.
+
+Each scope requires every configured argument and accepts only those arguments. Paths use exact canonical POSIX syntax and can be absolute or repository-relative. The MCP server resolves symlinks and enforces filesystem containment. Requests outside the scope are blocked in **Enforce** and recorded as would-deny in **Monitor**. Decision Inspector shows the scope result. Existing request-body capture settings govern access to argument values in signed receipts.
+
+Upgrade the control plane and collectors before updating the gateway. Scoped calls require a gateway that relays the same argument object it forwards upstream.
+
 ### Track agent tooling
 
 Open **Agent Tooling** to search and filter MCP servers, plugins, skills, and hooks by collector, type, and approval status. Operators can register a source, version or digest, and owner on collectors they manage. Each registered version starts in **Pending review**. Approvers can record a decision and note. Guardrail adds registration, owner changes, and review decisions to the fleet audit log.
