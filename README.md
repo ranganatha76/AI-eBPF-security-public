@@ -194,7 +194,7 @@ In **Policies → AI & MCP Gateway → MCP argument scopes**, list the eligible 
 
 A held call returns HTTP 409 with a `Guardrail-Approval` response header. A fleet approver for the collector opens **Action Approvals**, reviews the exact request arguments, then approves once or rejects it. After approval reaches the collector, the client retries the same MCP request with the original JSON-RPC ID, MCP session headers, and the returned `Guardrail-Approval` request header. The client may refresh its enrollment token for the same running workload. The approval expires five minutes after the initial request and is consumed before forwarding. A request with changed arguments, a changed policy revision, or a different workload requires its own approval. An upstream failure after forwarding also requires a fresh approval for another attempt.
 
-This workflow requires a managed collector. Upgrade the control plane and collector before the gateway, then publish approval rules to upgraded collectors. The approval queue temporarily holds the exact arguments for authorized reviewers, even when receipt body capture is off. Use tools whose approval arguments can be shared with those reviewers. The console audits the review and the signed gateway receipt records the approval ID and enforcement outcome. Gateway or collector restarts require a fresh request.
+This workflow requires a managed collector. Upgrade the control plane and collector before the gateway, then publish approval rules to upgraded collectors. In **Action Approvals**, expand a pending request to see its exact arguments, even when receipt body capture is off. Use tools whose approval arguments can be shared with authorized reviewers. Arguments are removed after review or expiration. **History** shows recent requests and their decisions for seven days after expiry, including the reviewer and when the collector reported using the approval. The console audits the review and the signed gateway receipt records the approval ID and enforcement outcome. Gateway or collector restarts require a fresh request.
 
 ### Set gateway run limits
 
@@ -1477,6 +1477,27 @@ Choose **Inspect decision** in **Agent Runs** or a receipt’s **Evidence timeli
 
 For an inspected model prompt admitted with its original content, the gateway can sign a separate transfer event after it fully writes the request and receives a successful response over verified HTTPS. The transfer links to the original signed decision. Kernel connect and send events show a block, a would-block, or an unverified transfer. Kernel classification applies to the enrollment and cannot establish which bytes reached a destination. A verified gateway transfer establishes the request and HTTPS response, with upstream processing and storage outside that evidence. Use supported prompt protection in Monitor mode to record verified transfers of matched prompts. Upgrade the control plane and collector before their gateways to receive the new delivery evidence.
 
+### Protect agent steps on self-hosted Linux CI
+
+On a self-hosted GitHub Actions Linux runner, configure the Guardrail collector and authorize the dedicated non-root runner account and the destinations the step needs. Use a Guardrail launcher installed by the runner operator, then wrap each agent-driven `run` step. The command starts after the collector acknowledges enrollment, and the step's covered process tree uses the host's configured process, file, and network policy.
+
+```yaml
+jobs:
+  review:
+    runs-on: [self-hosted, Linux, guardrail]
+    steps:
+      # Check out the trusted revision before this step.
+      - id: agent_review
+        name: Review changes with the agent
+        shell: bash
+        run: |
+          /usr/bin/guardrail ci-step -step agent_review -- /bin/bash -e ./ci/review.sh
+```
+
+Set `-step` to the workflow step ID. Where the profile uses explicit destination requests, pass `-domains` with the comma-separated names approved for this runner account. The wrapper reads the repository, workflow commit, workflow ref, run ID, run attempt, and job ID from GitHub Actions' runner environment. `GITHUB_SHA` is the workflow event's commit. Keep the checkout aligned with it if you want the receipt label to describe the code being executed. The signed receipt binds that runner-reported context to the enrolled process and its captured decisions. It is not a GitHub provenance attestation. [GitHub Actions default variables](https://docs.github.com/en/actions/reference/workflows-and-actions/variables#default-environment-variables)
+
+Open **CI Runs** to search completed step receipts grouped by repository, workflow, run attempt, job, and step. **Load older receipts** adds evidence to those groups. The signed evidence timeline and Decision Inspector show the same repository, commit, workflow, job, and step. Wrap each protected step separately. Checkout, `uses` actions, runner bootstrap, and other commands outside the wrapped process tree are outside the step receipt. Upgrade the control plane and runner collector before using the wrapper.
+
 ### Guard npm package installs
 
 Run the Guardrail package proxy at an approved HTTPS endpoint for your runners. The first version serves public npm downloads from `registry.npmjs.org`. It removes known-bad versions from package metadata and checks every tarball request, including downloads pinned in a lockfile. The optional minimum age uses npm's per-version publish time. If an age policy is active, a version with a missing, invalid, or future publish time is blocked. Tags pointing to blocked versions are removed, so jobs can use an explicitly pinned approved version.
@@ -1532,7 +1553,7 @@ Restart the API to load this configuration. Add these flags to the proxy start c
 -console-token-file /etc/guardrail/package-proxy.token
 ```
 
-Open **Operations → Package Guard** and filter by outcome, package, version, advisory, or proxy. The console records completed proxy downloads and direct tarball requests blocked by policy and keeps them for seven days. Fleet access follows the configured collector. Metadata filtering can make a version unavailable before npm requests its tarball, so it does not create a download decision. An allowed download confirms that the proxy transferred an artifact. The package manager reports its own installation result.
+Open **Operations → Package Guard** and filter by outcome, package, version, advisory, or proxy. Each decision shows the reason, the minimum release age configured on that proxy at the time, and the package's age when its publish time was available. Inspect a release-age block to see when it meets the age threshold. The console records completed proxy downloads and direct tarball requests blocked by policy and keeps them for seven days. Fleet access follows the configured collector. Metadata filtering can make a version unavailable before npm requests its tarball, so it does not create a download decision. An allowed download confirms that the proxy transferred an artifact. The package manager reports its own installation result.
 
 The proxy keeps blocking requests when the console is unavailable. It logs blocks locally and retries console delivery from a bounded memory queue. A long outage, a full queue, or a proxy restart can leave gaps in the console history. Protect local proxy logs as operational evidence.
 
