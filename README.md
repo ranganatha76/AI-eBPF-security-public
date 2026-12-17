@@ -416,6 +416,33 @@ Keep the collector ID, cgroup root, environment setting, and private state direc
 
 Audit collection and receipt delivery can pause during an outage. A host reboot clears the pinned state. To decommission this mode, stop its enrolled services and collector, then remove only that collector's pin directory and its matching journal at `/var/lib/agent-guardrail/receipts/continuity-<collector-id>`.
 
+### Gate Linux service startup on managed enforcement
+
+For a service that needs coverage from its first application instruction, put the `-enroll-exec -require-managed-startup` launcher in its systemd unit. Use a non-root account and a dedicated service cgroup under the managed collector's configured root. Grant the account access to the registration socket and authorize it in the assigned profile.
+
+```ini
+[Unit]
+Wants=agent-guardrail-collector.service
+After=agent-guardrail-collector.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=my-agent
+SupplementaryGroups=agent-guardrail
+Slice=agentguardrail.slice
+Delegate=no
+NoNewPrivileges=yes
+ExecStart=/usr/bin/guardrail -enroll-exec -require-managed-startup -- /opt/my-agent/bin/start
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
+```
+
+The packaged collector verifies its assigned policy before serving the socket. The launcher waits for confirmation that its cgroup membership, enforcement hooks, and profile route are installed before replacing its process with the application. A failed attempt exits so systemd can retry. Use the collector unit and executable paths for your installation. Apply this gate to each entry point that must start protected.
+
 ### Temporary scoped exceptions
 
 Open **Workloads**, select a covered workload, and open **Exceptions**. For a manually enrolled process, use **Enroll workload → Enroll by PID → Exceptions** on its enrollment row. Choose the policy control, enter the exact target, and record a reason and duration between 1 and 1,440 minutes. The collector must report the workload as covered before creation. A grant can be revoked from the same view. Open **Hosts → Scoped exceptions** to review current and recent grants, including ones from ended workloads.
@@ -438,7 +465,7 @@ The kernel compares the deadline with Linux boot time on each covered operation.
 
 In the sidebar’s **Setup** group, use **Create Policy** to publish a profile. Turn on **Automatically discover AI agents** in the draft if you want assigned Linux collectors to discover supported agents. The next step opens **Add Linux Host** if no hosts are registered, or **Enroll & Assign** if you already have a host. Guardrail carries the profile forward and preselects a host when it can identify one.
 
-The host registration form shows whether the saved policy enables AI discovery. Once the new host checks in, select **Continue to enrollment** to see the applied policy and enrollment options. Guardrail offers a shortcut to assign a different profile once the host reports an enrolled workload. Under **Operations → Workloads**, check the host, applied policy, and latest matching signed evidence, or open **Setup guide** for a walkthrough.
+The host registration form shows whether the saved policy enables AI discovery. Once the new host checks in, select **Continue to enrollment** to see the applied policy and enrollment options. Guardrail offers a shortcut to assign a different profile once the host reports an enrolled workload. Under **Monitor → Workloads**, check the host, applied policy, and latest matching signed evidence, or open **Setup guide** for a walkthrough.
 
 Under **Enroll & Assign → Enroll a workload**, choose the method for that workload.
 
@@ -907,6 +934,14 @@ Keep the node name, collector ID, Kubernetes cgroup root, policy UID, and privat
 Enable continuity during a maintenance window. The first replacement of a collector running without continuity can restart enrolled containers. Keep continuity enabled in both the candidate and rollback builds. Receipt delivery and userspace audit can pause. A node reboot clears the pins, and a drained Pod receives a new identity. Use RuntimeClass or NRI pre-start enrollment on eligible destination nodes when the replacement Pod must start protected.
 
 To decommission the mode, first drain the covered workloads from the node and stop its collector. Remove only the departing collector's pin directory at `/sys/fs/bpf/agent_guardrail/<collector-id>` and its matching journal under the collector's private receipts state directory. Start the next collector or remove the node after that cleanup.
+
+#### Gate protected Kubernetes workloads after a worker reboot
+
+On each eligible worker, install the [boot gate files](deploy/kubernetes/readiness). Copy the executable to `/usr/local/sbin/`, the two services to `/etc/systemd/system/`, and `kubelet-guardrail.conf` to `/etc/systemd/system/kubelet.service.d/`. Set `GUARDRAIL_KUBE_NODE` to the Kubernetes node name in the root-owned `/etc/agent-guardrail/kubernetes-readiness.env`. For a non-default install, set `GUARDRAIL_COLLECTOR_BIN` and `GUARDRAIL_COLLECTOR_SOCKET` to absolute paths. The operator must provide `kubectl` and a root-private `/etc/agent-guardrail/node-readiness.kubeconfig` with renewable authentication to the Kubernetes API. Give its identity `get` and `patch` on that one Node with RBAC `resourceNames`. Use a separate identity per node and enable the cluster's NodeRestriction admission plugin. [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
+
+Reload systemd and enable and start `guardrail-kubernetes-readiness.service`. Add `"-require-managed-startup"` to the arguments of the [Guardrail OCI hook](deploy/kubernetes/oci-hook.json) in the host's containerd base spec and reload containerd in a maintenance window. Set Helm `runtimeClass.requireReadyNode: true`. For the standalone RuntimeClass, add `guardrail.io.node-restriction.kubernetes.io/ready: "true"` to its `scheduling.nodeSelector`. Recreate workloads during a maintenance window to apply the updated selector to their Pod specs. The collector DaemonSet keeps its regular node selector so it can initialize while protected workloads wait. [RuntimeClass scheduling](https://kubernetes.io/docs/concepts/containers/runtime-class/#scheduling)
+
+At boot, kubelet waits for the Kubernetes API to acknowledge removal of the previous readiness label. The publisher sets the label once the managed collector can verify its local eBPF hooks and accepts startup enrollment. The OCI hook also requires a kernel-verified enrollment for each container, including Pods already bound to the worker. A crashed node can retain an old label in the API until the boot gate runs. The startup hook covers prebound Pods and closes that race in enforcement. Kubernetes can reject an old Pod whose selector no longer matches the worker during boot. Its workload controller can schedule a replacement when a protected node becomes ready. Use this boot gate on workers with an independently reachable Kubernetes API.
 
 #### Upgrade Kubernetes collectors one node at a time
 
@@ -1553,7 +1588,7 @@ Restart the API to load this configuration. Add these flags to the proxy start c
 -console-token-file /etc/guardrail/package-proxy.token
 ```
 
-Open **Operations → Package Guard** and filter by outcome, package, version, advisory, or proxy. Each decision shows the reason, the minimum release age configured on that proxy at the time, and the package's age when its publish time was available. Inspect a release-age block to see when it meets the age threshold. The console records completed proxy downloads and direct tarball requests blocked by policy and keeps them for seven days. Fleet access follows the configured collector. Metadata filtering can make a version unavailable before npm requests its tarball, so it does not create a download decision. An allowed download confirms that the proxy transferred an artifact. The package manager reports its own installation result.
+Open **Manage → Package Guard** and filter by outcome, package, version, advisory, or proxy. Each decision shows the reason, the minimum release age configured on that proxy at the time, and the package's age when its publish time was available. Inspect a release-age block to see when it meets the age threshold. The console records completed proxy downloads and direct tarball requests blocked by policy and keeps them for seven days. Fleet access follows the configured collector. Metadata filtering can make a version unavailable before npm requests its tarball, so it does not create a download decision. An allowed download confirms that the proxy transferred an artifact. The package manager reports its own installation result.
 
 The proxy keeps blocking requests when the console is unavailable. It logs blocks locally and retries console delivery from a bounded memory queue. A long outage, a full queue, or a proxy restart can leave gaps in the console history. Protect local proxy logs as operational evidence.
 
@@ -1565,7 +1600,38 @@ After deployment, use a completed signed receipt for a run started after the pla
 
 ### Export coverage and open risks
 
-Open **Operations → Coverage & risk** to review stale collectors, reported workload protection gaps, uncovered running Kubernetes containers, and open incident risks. The report uses the current fleet scope and includes case owners, recommended actions, and evidence links. **Export JSON** downloads the displayed snapshot with absolute links back to Guardrail. The console marks reports that reach an inventory or result limit. A case's owner is an operator-entered name or team label.
+Open **Monitor → Coverage & risk** to review stale collectors, reported workload protection gaps, uncovered running Kubernetes containers, and open incident risks. The report uses the current fleet scope and includes case owners, recommended actions, and evidence links. **Export JSON** downloads the displayed snapshot with absolute links back to Guardrail. The console marks reports that reach an inventory or result limit. A case's owner is an operator-entered name or team label.
+
+### Record database and retrieval activity
+
+In **Workloads → Agent Runs**, filter the execution timeline by **Database queries** or **RAG retrieval**. The timeline shows the operation, system, namespace, resource references, reported labels, and outcome. A signed SDK report with the same trace and span IDs as an OpenTelemetry span shows both evidence references on one row. Other telemetry shows a shared trace ID or workload and time overlap. SDK reports with labeled resources also appear under **Sensitive data movement**.
+
+Use the enrolled Python SDK to submit structured metadata after the database or retrieval call. Use stable query names and opaque document references.
+
+```python
+sdk.record_database_query(
+    "SELECT",
+    system="postgresql",
+    namespace="billing",
+    query_ref="lookup-customer",
+    resources=[{"kind": "table", "ref": "customer_accounts", "labels": ["customer_info"]}],
+    status="success",
+    result_count=1,
+)
+sdk.record_retrieval(
+    system="qdrant",
+    resources=[
+        {"kind": "index", "ref": "support-knowledge"},
+        {"kind": "document", "ref": "doc-0182", "labels": ["customer_info"]},
+    ],
+    status="success",
+    result_count=1,
+)
+```
+
+Pass `trace_id` and `span_id` from the instrumented operation for an exact link. Guardrail indexes bounded database span attributes such as `db.system.name`, `db.namespace`, `db.operation.name`, and `db.collection.name`. It recognizes RAG spans with `gen_ai.operation.name=retrieval` and uses `gen_ai.data_source.id` when present. The optional OTLP `guardrail.data.classifications` string array labels the reported table, collection, or source. Use the SDK to attach different labels to several resources in one operation. [OpenTelemetry database spans](https://opentelemetry.io/docs/specs/semconv/db/database-spans/) · [OpenTelemetry GenAI span conventions](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/model/gen-ai/spans.yaml)
+
+The receipt and trace index store metadata. SQL text, bind parameters, retrieval queries, connection strings, returned values, and document bodies are outside the schema. SDK and span labels are reported by the application or instrumentation. This feature does not intercept database traffic or establish what values a database or retriever returned. Configure instrumentation to omit sensitive payload fields when exporting to external telemetry sinks. Upgrade the control plane and collector before deploying the updated SDK.
 
 **Behavior drift** in **Agent Runs** compares signed observations with up to five completed runs from the prior 30 days. It requires at least two verified baselines with complete capture from the same workload scope, signer, and collector when registered. It flags new tool calls, executable names, destinations, enrollment UIDs, gateway identity fingerprints, and sensitive-data categories by operation. Blocked and would-deny attempts are compared separately from recorded activity. Use the event link to inspect the evidence. The comparison uses signed metadata and excludes raw payloads and file paths. Identity comparisons need prior receipts that record the same type of identity. Upgrade the control plane before collectors that record enrollment and gateway identities for drift.
 
