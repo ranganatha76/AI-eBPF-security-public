@@ -9,8 +9,10 @@ Guardrail discovers, monitors, and enforces policy for AI workloads on Linux hos
 | Workload discovery and enrollment | See why AI agents were detected and whether they are covered. Enroll a host UID, a running PID and its descendants, a systemd service, or a Kubernetes workload. Pick the optional launcher or OCI hook when policy must be active before the workload starts. [Discovery](#automatically-discover-ai-agent-process-trees) · [Linux enrollment](#enroll-a-running-process-by-pid) · [Kubernetes](#enroll-kubernetes-pods-without-an-application-sdk) |
 | Workload profiles and rollout | Assign profiles to verified executables, systemd units, or Kubernetes workloads. Kubernetes controller assignments can roll out across prepared nodes in the same cluster, host group, and default policy. Edit or clear policy sections, preview would-deny activity, draft rules from evidence, stage Git-managed changes, deploy a canary, promote, or roll back. [Assignments](#assign-a-full-policy-profile-to-a-workload) · [Monitor](#preview-policy-impact-with-monitor-mode) · [Suggestions](#draft-allowlists-from-a-signed-receipt) · [Rollout](#safer-policy-rollout) · [Policy as code](#policy-as-code) |
 | Enforcement | Control executable launches, individual file operations, [host root transitions and cross-workload memory access](#control-privilege-changes-and-process-memory-access). Restrict egress by IPv4 or IPv6 range, protocol, port, or Kubernetes Service. Review resolver activity and use the HTTPS gateway when authorization must distinguish hostnames on a shared IP. Sensitivity labels restrict where covered workloads can send data. [Executables](#executable-allowlists) · [File operations](#make-a-workload-directory-read-only) · [Network rules](#configure-ip-ranges-destination-denies-and-dns-visibility) · [HTTPS gateway](#verify-https-hostnames-with-the-egress-gateway) · [Sensitive data](#sensitive-data-egress) · [Accelerator access](#accelerator-access) |
-| AI APIs and emergency controls | Govern model providers and models, HTTP MCP servers and tools, and supported Jira and Confluence actions. Request narrowly scoped, time-limited exceptions with approval. Quarantine an eligible systemd workload and verify collector recovery. [AI and MCP gateway](#manage-ai-and-mcp-gateway-access) · [Exceptions](#temporary-scoped-exceptions) · [Quarantine](#quarantine-a-managed-systemd-workload) · [Continuity](#keep-systemd-workload-enforcement-active-during-collector-replacement) |
+| AI APIs and emergency controls | Govern model providers and models, HTTP MCP servers and tools, and supported Jira and Confluence actions. Restrict MCP arguments, require approval for an exact call, limit run activity, and monitor, block, or redact supported gateway content. Request narrowly scoped, time-limited exceptions with approval. Quarantine an eligible systemd workload and verify collector recovery. [AI and MCP gateway](#manage-ai-and-mcp-gateway-access) · [Exceptions](#temporary-scoped-exceptions) · [Quarantine](#quarantine-a-managed-systemd-workload) · [Continuity](#keep-systemd-workload-enforcement-active-during-collector-replacement) |
 | Evidence and integrations | Investigate live denials and would-deny activity, signed checkpoints and final receipts, TLS audit, and runtime findings. Group repeated decisions, correlate workload traces, and use bundled observability or customer-managed destinations. [Running workloads](#investigate-a-running-workload) · [Incidents and integrations](#incident-groups-and-integrations) · [TLS audit](#add-custom-tls-audit-patterns) · [Runtime findings](#runtime-findings) |
+| Agent investigations and response | Review Agent Runs, inspect individual decisions and compare behavior with earlier runs. Track delegated identities, sensitive data movement, and reported database and retrieval activity. Open incident cases on demand and verify deployment from a completed signed receipt. [Agent Runs](#investigate-an-agent-run) · [Incident cases](#investigate-an-incident-and-verify-deployment) · [Coverage reports](#export-coverage-and-open-risks) |
+| Supply chain | Review MCP servers, plugins, skills, hooks, and observed MCP tool changes. Correlate protected self-hosted CI jobs with signed execution evidence and enforce npm package rules through the configured proxy. [Tooling inventory](#track-agent-tooling) · [CI Runs](#protect-agent-steps-on-self-hosted-linux-ci) · [Package Guard](#guard-npm-package-installs) |
 | Installation and fleet operations | Verify signed packages, enroll collectors, run `guardrail doctor`, and inspect host coverage. Manage host groups, named users, fleet roles, and the audit trail. Search the fleet and review queued receipts and reported event loss. [Linux packages](#install-and-enroll-a-linux-collector) · [Fleet administration](#fleet-and-team-administration) · [Fleet scale](#fleet-scale-and-delivery-health) |
 
 The [architecture](DESIGN.md) explains how these features fit together. The [detailed design](DETALIED-DESIGN.md) describes the interfaces and failure behavior. The [support matrix](deploy/packages/SUPPORT.md) lists verified host and runtime configurations.
@@ -20,6 +22,8 @@ The [architecture](DESIGN.md) explains how these features fit together. The [det
 | Path | Responsibility |
 | --- | --- |
 | `main.go` | Calls `daemon.Main()` |
+| `ui/src` | React console organized by investigation, workload, policy, tooling, and fleet workflows |
+| `controlplane/internal` | Go HTTP handlers, PostgreSQL storage, and supporting policy, coverage, evidence, telemetry, and package modules |
 | `internal/daemon` | Starts the services, reads events, and handles shutdown |
 | `internal/kernel` | Loads and attaches eBPF, manages the allowlist and PID map |
 | `internal/registration` | Authenticates socket peers, installs policy, and reaps expired registrations |
@@ -1263,6 +1267,17 @@ See the [detailed failure behavior](DETALIED-DESIGN.md#limits-and-what-a-failure
 
 The React console, Go control-plane API, and PostgreSQL run as separate services. Linux collectors enforce policy and seal receipts locally. One console can manage multiple collectors and show incidents from multiple hosts, including hosts that enforce local policy files. Import signed checkpoints and final receipts through the UI or API, or enable automatic delivery for a managed collector. Manual imports use a trusted copy of the collector’s `signing.pub` in the console trust directory. Automatic delivery verifies receipts with the public key bound to that collector’s credential. See [receipt delivery](#deliver-signed-receipts-automatically).
 
+### Find your way around the console
+
+| Sidebar group | Where to start |
+| --- | --- |
+| Setup | Use **Guided setup** where available, then **Create Policy**, **Enroll & Assign**, or **Add Linux Host**. A read-only session shows **Policies** and **Hosts** and explains which enrollment actions require an Operator role. |
+| Monitor | **Operations Overview** brings together items that need attention. **Fleet Health** shows collector status and delivery pressure. **Workloads** shows workload protection, reported risk, and last seen, with owner and environment when available. **Coverage & risk** shows gaps and open remediation work. |
+| Investigate | Open **Incidents** to inspect a decision or work on a case. Use **CI Runs** for CI evidence, **Compare** for side-by-side review, and **Saved views** to return to investigations. |
+| Manage | Use **Action Approvals** to review a specific requested action, **Deployments** to compare desired and applied revisions, **Agent Tooling** to review observed tooling, and **Package Guard** to review package decisions. |
+
+Use global search with **Ctrl+K** or **⌘K**. Incident, run, decision, and receipt links open in the same console and require access to the underlying evidence.
+
 ### Configure the console ports
 
 The UI defaults to `http://127.0.0.1:5173` on the console host. When a port is busy, copy the [configuration template](.env.example) to `.env` at the repository root if you haven't created it yet. Edit the port and restart the affected service.
@@ -1293,7 +1308,7 @@ A named user can have a different role in each host group. Administrators create
 
 ### Fleet scale and delivery health
 
-Use **Deployments** or **Hosts** to search the fleet and review queue depth, oldest pending receipt, and reported event loss. Read those values alongside the collector’s last check-in and sample time. A health report can be unreported or stale, and event loss can include kernel drops, tracking failures, and recorder drops. The policy rollout view also supports server-side collector search and pagination. See [fleet scale and delivery health](docs/fleet-scale.md) for field definitions, benchmark results, and test commands.
+Use **Monitor → Fleet Health** to review BPF map occupancy and growth errors, audit ring and Go queue pressure, receipt outbox depth, oldest pending receipt, and reported event loss. Use **Deployments** to compare desired and applied revisions, reported startup readiness, coverage changes, and rollback results. Read those values alongside the collector’s last check-in and sample time. A health report can be unreported or stale, and event loss can include kernel drops, tracking failures, and recorder drops. The policy rollout view also supports server-side collector search and pagination. See [fleet scale and delivery health](docs/fleet-scale.md) for field definitions, benchmark results, and test commands.
 
 ### Import signed receipts
 
@@ -1386,7 +1401,7 @@ Open **Incidents → Signed receipts → Import receipt** and choose a signed re
 
 ### Author and deploy a policy profile
 
-Open **Policies** as an operator and create a named profile. Readers can review and download saved revisions. The editor provides separate JSON sections for **Workload enrollment** and **Network egress**. The ⓘ buttons show defaults and examples for all eight features.
+Open **Policies** as an operator and create a named profile. Readers can review and download saved revisions. The editor flows through **Scope → Rules → Impact Preview → Canary**. Use **Scope** to see affected collectors and workloads, and **Rules** to edit and validate the draft. Use **Impact Preview** on an existing profile to compare supported decisions against recent signed runs, optionally scoped to selected canary collectors. Replay marks actions that require missing or live inputs as unknown. Review acknowledgments and reported coverage before promoting a canary. [Live Monitor mode](#preview-policy-impact-with-monitor-mode) evaluates the active policy on new workload activity.
 
 | Policy section | UI settings | Export |
 | --- | --- | --- |
@@ -1398,6 +1413,7 @@ Open **Policies** as an operator and create a named profile. Readers can review 
 | TLS audit & signed receipts | OpenSSL library path, custom audit patterns, receipt publishing, and output directory | `runtime.json` |
 | Accelerator access | Managed devices, UID profiles, approved devices, runtime libraries, thresholds, and audit controls | `gpu.json` |
 | Runtime findings | Optional OSV advisory JSON or path | `runtime.json`, optional `osv.json` |
+| Privilege changes and process memory access | Off, Monitor, or Enforce for each control | `runtime.json` |
 
 See the [feature ID mapping](DESIGN.md#what-the-features-address) for the numeric values used in `disabled_layers` and evidence metadata.
 
@@ -1450,7 +1466,7 @@ An older collector config with `"upload_receipts": true` still supplies the loca
 
 #### Investigate a running workload
 
-Open **Workloads → Activity** for a workload or **Incidents → Live denials** for the fleet. Managed collectors send up to 100 recent enforced denials per collector. The feed shows the operation, rule, process, collector, and recording ID. It omits paths, destinations, command arguments, and payloads. The console shows the most recent 100 matching denials in a 15-minute window and refreshes every few seconds.
+Open a workload under **Monitor → Workloads**, select **Overview**, and expand **Live activity and signed evidence**. Use **Investigate → Incidents → Live denials** for the fleet. Managed collectors send up to 100 recent enforced denials per collector. The feed shows the operation, rule, process, collector, and recording ID. It omits paths, destinations, command arguments, and payloads. The console shows the most recent 100 matching denials in a 15-minute window and refreshes every few seconds.
 
 Open **Running checkpoints** under the signed evidence table to review or download a checkpoint before the workload exits. With signed receipt publication enabled, the collector periodically signs a cumulative snapshot using its existing receipt key. The first snapshot is eligible after one minute. Later snapshots require new evidence or a change in reported losses. Each snapshot marks the still-open capture boundary and includes the recording ID of the eventual final receipt. The collector and console retain up to three checkpoint files per recording. The console preserves the verified head within that limit, and the collector keeps undelivered files in its private outbox. Configure automatic receipt delivery to see checkpoints in the console, or import the signed local files. The final receipt still seals separately when the session ends.
 
@@ -1611,19 +1627,25 @@ Open **Manage → Package Guard** and filter by outcome, package, version, advis
 
 The proxy keeps blocking requests when the console is unavailable. It logs blocks locally and retries console delivery from a bounded memory queue. A long outage, a full queue, or a proxy restart can leave gaps in the console history. Protect local proxy logs as operational evidence.
 
+### Investigate an agent run
+
+Open a workload under **Monitor → Workloads**, then select **Runs**. Use **Overview** for current activity, **Access** for reported access, and **Coverage** for the state of protection. The Agent Runs timeline brings together recorded processes, files, network activity, model and MCP calls, and policy decisions. Filter by activity type or select **Only show findings**. Database and retrieval activity appears when the integration reports it.
+
+Open a decision in the timeline to see the outcome, reported process, target, rule, and signed receipt when available. Use behavior drift to compare observed commands, tools, destinations, identities, or sensitive access with matching earlier verified runs. A limited baseline or missing evidence can reduce what this comparison shows.
+
 ### Investigate an incident and verify deployment
 
-Open an incident under **Incidents** and use **Incident case** to enter an owner, record the remediation plan, and track its status. Put the case in **Awaiting verification** and save the exact policy name and revision before collecting proof. Use the existing policy rollout and workload assignment controls to deploy the revision.
+Open an incident under **Investigate → Incidents**. Review the attempted action, resource, outcome, and reason. Open **Process tree** or **Signed receipt** when available. Select **Create case** to enter an owner, record the remediation plan, and track its status. Put the case in **Awaiting verification** and save the exact policy name and revision before collecting proof. Use the existing policy rollout and workload assignment controls to deploy the revision.
 
 After deployment, use a completed signed receipt for a run started after the plan was saved. Enter its ID and select **Verify deployment**. Guardrail checks the archived signature and collector attribution, the same workload identity and Pod UID when present, and the exact applied policy digest and revision. An operator can reopen a verified case. The receipt records deployment on that workload. Confirm behavior separately when the remediation requires a specific runtime outcome.
 
 ### Export coverage and open risks
 
-Open **Monitor → Coverage & risk** to review stale collectors, reported workload protection gaps, uncovered running Kubernetes containers, and open incident risks. The report uses the current fleet scope and includes case owners, recommended actions, and evidence links. **Export JSON** downloads the displayed snapshot with absolute links back to Guardrail. The console marks reports that reach an inventory or result limit. A case's owner is an operator-entered name or team label.
+Open **Monitor → Coverage & risk** to review stale collectors, reported workload protection gaps, uncovered running Kubernetes containers, and open incident risks. The report uses the current fleet scope and includes case owners, recommended actions, and evidence links. Use the quick filters for unassigned risks, stale collectors, and cases awaiting verification. **Export JSON** downloads the displayed snapshot with absolute links back to Guardrail. The console marks reports that reach an inventory or result limit. A case's owner is an operator-entered name or team label.
 
 ### Record database and retrieval activity
 
-In **Workloads → Agent Runs**, filter the execution timeline by **Database queries** or **RAG retrieval**. The timeline shows the operation, system, namespace, resource references, reported labels, and outcome. A signed SDK report with the same trace and span IDs as an OpenTelemetry span shows both evidence references on one row. Other telemetry shows a shared trace ID or workload and time overlap. SDK reports with labeled resources also appear under **Sensitive data movement**.
+Open a workload, select **Runs**, and filter the execution timeline by **Database queries** or **RAG retrieval**. The timeline shows the operation, system, namespace, resource references, reported labels, and outcome. A signed SDK report with the same trace and span IDs as an OpenTelemetry span shows both evidence references on one row. Other telemetry shows a shared trace ID or workload and time overlap. SDK reports with labeled resources also appear under **Sensitive data movement**.
 
 Use the enrolled Python SDK to submit structured metadata after the database or retrieval call. Use stable query names and opaque document references.
 

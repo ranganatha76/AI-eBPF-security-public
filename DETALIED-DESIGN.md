@@ -1,6 +1,6 @@
 # Guardrail detailed design
 
-Guardrail discovers and enrolls Linux workloads, then applies the active profile to covered executable, file, network, and device operations from the workload and its descendants. The collector reports live outcomes, signs periodic checkpoints during eligible recordings, and seals a final receipt when recording ends. The console verifies this evidence and links it to incidents and workload context.
+Guardrail discovers and enrolls workloads on Linux hosts and Kubernetes nodes, then applies the active profile to covered executable, file, network, privilege, process memory, and device operations from the workload and its descendants. The collector reports live outcomes, signs periodic checkpoints during eligible recordings, and seals a final receipt when recording ends. The console verifies this evidence and links it to incidents and workload context.
 
 This guide follows a customer-support agent through the system. The agent runs under a dedicated Linux account. It may call an approved HTTPS service. An explicit file rule protects `/srv/app/.env`, and the egress policy restricts where the agent can send labeled customer data. A reviewer later opens the signed record and checks the policy and the kernel’s decision. The paths, IDs, and addresses below are examples.
 
@@ -13,6 +13,8 @@ This guide follows a customer-support agent through the system. The agent runs u
 | [Policy and enrollment](#policy-and-enrollment) | How a saved policy becomes an active kernel rule |
 | [Live policy rollout](#live-policy-rollout) | How assigned collectors poll for revisions, apply switches, and report status |
 | [Inside the Linux kernel](#inside-the-linux-kernel) | How eBPF reads fields, makes a decision, and publishes an event |
+| [Audit ring intake and sealing](#audit-ring-intake-and-sealing) | How the kernel ring, Go queue, and recorder handle pressure |
+| [Agent evidence and operations APIs](#agent-evidence-and-operations-apis) | How run history, decisions, replay, and incident verification use the archive |
 | [Security features](#security-features) | The purpose, APIs, state, examples, and limits of each feature |
 | [From signed file to PostgreSQL and the browser](#from-signed-file-to-postgresql-and-the-browser) | Import, verification, storage, search, and review |
 | [Assignments, promotion, and emergency controls](#assignments-promotion-and-emergency-controls) | How distinct workload profiles, staged rollout, exceptions, and quarantine work |
@@ -645,13 +647,21 @@ sequenceDiagram
 | From and to | Format | Example |
 | --- | --- | --- |
 | Kernel hook to ring | Fixed 616-byte record | Numeric event type, policy ID, destination bytes and port, kernel rule ID |
-| Ring to Go decoder | Raw bytes read by the ring buffer library | `ReadInto` receives the record and the decoder rejects a mismatched size |
+| Ring to Go decoder | Owned fixed-size frame in a bounded Go queue | The reader checks the record header, applies queue admission, and copies admitted bytes for decoding |
 | Decoder to recorder | Typed Go structs and bounded runtime state | `EGRESS_CONNECT`, `BLOCKED_BY_KERNEL`, destination and rule name |
 | Application to recorder | Validated JSON over the Unix socket | A permitted `security_signal` category and opaque request ID |
 | Recorder to collector disk | Sealed JSON with SHA-256 timeline links and an Ed25519 signature | One completed receipt containing events, observations, and limits |
 | Collector disk to console API | Authenticated HTTP request with the exact file body | An operator imports the receipt in the UI or uses `POST /api/receipts` |
 | Console API to PostgreSQL | SQL transaction via `pgx` | Save indexed summary and original bytes together |
 | Console API to browser | Authenticated HTTP JSON or original receipt download | Paginated summary, verified detail view, or downloadable receipt |
+
+### Audit ring intake and sealing
+
+The collector selects a shared BPF ring capacity between 4 and 32 MiB at startup using its available memory budget. The kernel publishes records in reservation order. A successful read advances the consumer position and makes the consumed space available for future reservations. The dedicated reader checks the header and copies admitted records into one ordered Go queue. The queue payload budget is the smaller of one-quarter of the ring capacity and 4 MiB, converted to fixed-size frames with a minimum of two slots. The last quarter of the slots is reserved for critical events. If the queue reaches the applicable limit, the reader counts the drop and continues draining.
+
+Kernel pressure shedding, failed kernel reservations, Go intake drops, and recorder drops describe different points in the pipeline. The recorder applies its own per-recording and collector-wide limits. Loss can still occur when critical traffic itself fills available capacity. Covered kernel enforcement proceeds independently of evidence capture, and a valid receipt signs the evidence retained by the recorder.
+
+The reader marks a successful ring flush with a generation and the count of admitted frames at that boundary. The processor drains those frames before finalizing a receipt for the requested boundary. This preserves causal ordering for event correlation and avoids treating movement from the ring into Go as completed recording. An interrupted drain can leave incomplete evidence. [Kernel capture](bpf/events.bpf.h) · [Reader and queue](internal/daemon/audit_stream_linux.go) · [Recorder](internal/receipt/recorder.go)
 
 ### Import and investigate
 
@@ -819,6 +829,18 @@ sequenceDiagram
 
 [Checkpoint verification](README.md#investigate-a-running-workload) · [Integration setup and verification](README.md#incident-groups-and-integrations) · [Incident API](controlplane/internal/server/incidents.go) · [Process history](internal/receipt/process_history.go) · [Trace lookup](controlplane/internal/server/traces.go)
 
+## Agent evidence and operations APIs
+
+| Workflow | Source and boundary |
+| --- | --- |
+| Agent Runs and Decision Inspector | The browser lists receipts for the selected workload and builds the timeline from verified detail and available trace context. `GET /api/receipts/{id}/decisions/{sequence}` identifies an individual signed event. Process, rule, and target fields depend on the event and its retained context. |
+| Behavior drift | `GET /api/receipts/{id}/behavior-drift` compares observable activity with up to five earlier verified final receipts from the preceding 30 days, scoped by collector, signer, and workload identity. |
+| Policy impact | `POST /api/policies/{name}/impact-preview` checks the saved base revision and operator scope. It replays supported controls on up to 12 verified completed runs selected from the preceding 30 days. Decisions that require unavailable inputs, such as current DNS or live run state, remain unknown. Publishing and promotion use the rollout endpoints. |
+| Tooling and action approvals | `GET /api/tooling` and `GET /api/tooling/mcp-changes` serve inventory and review items. `GET /api/action-approvals` serves requests. The gateway exchanges action approval state through the collector endpoint and applies its request-time controls before forwarding supported calls. |
+| Incident cases and risk reports | `PUT /api/incidents/{id}/case` saves operator-entered case data. The verification endpoint checks an eligible completed signed receipt against the saved plan and workload identity. `GET /api/risk-report` returns a scoped inventory and risk snapshot with evidence links and result-limit indicators. |
+
+The API keeps state that can change, such as approvals, case status, and rollout acknowledgments, separate from immutable signed receipt bytes. A live feed can show a decision before its receipt is available. The browser labels reported telemetry, signed evidence, and verification where the source permits it. [HTTP routes](controlplane/internal/server/routes.go) · [Decision detail](controlplane/internal/server/receipt_decision.go) · [Policy replay](controlplane/internal/server/policy_impact.go) · [Case verification](controlplane/internal/server/incident_verification.go)
+
 ## Fleet administration and delivery health
 
 Each collector belongs to one host group. Named users sign in with a one-time-issued credential whose digest is stored in PostgreSQL. The API enforces Viewer, Operator, and Approver access by group. Profile writes require the Operator role across affected groups. Policy, rollout, emergency, and fleet mutations store actor and scope in the audit trail as part of the mutation. Approvers must be distinct from requesters. SSO and credential rotation are deferred.
@@ -858,7 +880,7 @@ Fleet inventory, collector membership, and rollout views use server-side search 
 | A process cannot inherit a standalone policy entry | The fork callback cannot deny the fork. It attempts to quarantine the enrollment and records a tracking failure when a recording is available. The worker can attempt containment. If the child has no matching cgroup, PID, or UID policy, Guardrail can miss operations in that child. Managed cgroup membership does not require a child PID insertion. [Fork callback and identity lookup](bpf/guardrail.bpf.c) |
 | A receipt has more observations or findings than the recorder can buffer | Recorder drops or omitted findings are recorded separately from kernel drops |
 | Graceful shutdown or root exit closes the recording | The daemon drains and seals the available timeline and can mark an incomplete drain. An abrupt stop can lose in-memory evidence |
-| The collector or hooks stop unexpectedly | Optional pinned continuity can preserve eligible systemd enforcement across restart or replacement. Otherwise workloads can require re-enrollment or Pod recreation. The UI reports the last known state separately from a new verification |
+| The collector or hooks stop unexpectedly | Optional pinned continuity can preserve eligible systemd and Kubernetes enforcement across restart or replacement. On reboot, the managed startup paths establish new coverage. Depending on configuration, a running workload can require re-enrollment or a new pre-start hook execution. The UI reports the last known state separately from a new verification |
 | Upload is unavailable or acknowledgement is lost | The local private outbox retries delivery. The API deduplicates signed artifacts and reports missing checkpoint predecessors until the chain is complete |
 | A receipt fails verification | The API refuses to index or render it as verified |
 | A reviewer sees a valid signature and no reported loss | The signature establishes integrity of the signed content. Coverage still depends on the hooks, workload, time window, and configured adapters |
@@ -869,10 +891,20 @@ The registration socket accepts up to 32 concurrent handlers, with a 16 KiB requ
 
 - **Native macOS** can exercise the console, API, PostgreSQL, policy creation and export, signature rejection, and review of signed fixtures. It does not run the Linux kernel enforcement path.
 - **A supported Linux host or VM** can exercise the real eBPF hooks, managed standalone launcher, approved and denied operations, receipt signing, deployment and rollback. Use the [Linux test steps](README.md#check-both-enrollment-paths-on-linux) and the [signed incident demo](README.md#run-the-signed-network-incident-demo-on-linux).
-- **A supported Kubernetes cluster** can exercise RuntimeClass selection, admission, OCI hook enrollment, Pod recreation, and how rollout behaves across nodes.
+- **A supported Kubernetes cluster** can exercise namespaced discovery, in-place enrollment, workload-controller assignment, RuntimeClass and NRI pre-start enrollment, and canary and recovery behavior across nodes. Record Pod and container identity, applied revision, and the coverage report to distinguish live recovery from replacement.
 - **A Linux system with supported accelerator hardware** can validate physical device access and observed driver-library coverage. Test actual hardware behavior separately from fixtures and from observations of library calls.
 
 For performance evidence, measure the same operation with and without Guardrail on the same test environment, report latency percentiles, and include available event-loss and tracking counters. The simulated Mac receipts verify the console’s evidence workflow. They do not measure Linux enforcement overhead or establish driver and cluster compatibility.
+
+### December 18, 2026 scale validation
+
+| Lab exercise | Recorded result |
+| --- | --- |
+| Live BPF map growth on Linux and in Kubernetes | The probes passed roughly 1,300 managed cgroups, 30,000 PID entries, and 5,000 egress prefixes per collector. The split Linux worker also grew all three tables. The Kubernetes probe kept the same Pod and container identities with zero restarts. |
+| Audit pressure on a Linux VM and in a Kubernetes Pod | Each environment retained 24 signed denials with the reader paused and 72 with the reader active. Routine evidence was dropped under pressure during the tests. The Kubernetes Pod and container identities stayed unchanged with zero restarts. |
+| Simulated 10,000-collector control plane | The HTTP and PostgreSQL test exercised inventory pagination, canary acknowledgments and promotion, plus a reconnect burst from 100 simulated collectors delivering 300 signed receipts. |
+
+These results cover the specific lab workloads and simulated fleet workload. Production capacity depends on event mix, per-collector headroom, and receipt delivery load. [Live map tests](internal/kernel/capacity_linux_test.go) · [Audit pressure tests](internal/daemon/audit_stream_linux_test.go) · [Fleet benchmark](docs/fleet-scale.md)
 
 ## Kernel and library call reference
 
