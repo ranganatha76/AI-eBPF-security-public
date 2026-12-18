@@ -1310,6 +1310,10 @@ A named user can have a different role in each host group. Administrators create
 
 Use **Monitor → Fleet Health** to review BPF map occupancy and growth errors, audit ring and Go queue pressure, receipt outbox depth, oldest pending receipt, and reported event loss. Use **Deployments** to compare desired and applied revisions, reported startup readiness, coverage changes, and rollback results. Read those values alongside the collector’s last check-in and sample time. A health report can be unreported or stale, and event loss can include kernel drops, tracking failures, and recorder drops. The policy rollout view also supports server-side collector search and pagination. See [fleet scale and delivery health](docs/fleet-scale.md) for field definitions, benchmark results, and test commands.
 
+### Measure runtime overhead
+
+Use the [runtime benchmark and qualification procedure](docs/runtime-overhead.md) to compare Linux file and TLS latency across detached, attached-unenrolled, and attached-enrolled states. Qualify the intended policy against representative application traffic before promotion.
+
 ### Import signed receipts
 
 Copy each collector’s trusted `signing.pub` into the console trust directory under a distinct `.pub` name. Keep `signing.key` on its collector. The API reloads the trust directory on restart. Keep old public keys during rotation if reviewers still need to verify their receipts.
