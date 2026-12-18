@@ -1312,7 +1312,15 @@ Use **Monitor → Fleet Health** to review BPF map occupancy and growth errors, 
 
 ### Measure runtime overhead
 
-Use the [runtime benchmark and qualification procedure](docs/runtime-overhead.md) to compare Linux file and TLS latency across detached, attached-unenrolled, and attached-enrolled states. See the [measured Linux A/B results](docs/runtime-overhead.md#december-18-2026-linux-ab-results). Qualify the intended policy against representative application traffic before promotion.
+On December 18, 2026, a synthetic A/B benchmark saturated three vCPUs on an ARM64 Linux Lima VM. Each cell shows the median worker p50, p95, and p99 in nanoseconds.
+
+| Operation | Detached p50 / p95 / p99 (ns) | Attached, unenrolled p50 / p95 / p99 (ns) | Attached, enrolled p50 / p95 / p99 (ns) | p99 change from detached, unenrolled / enrolled |
+| --- | ---: | ---: | ---: | ---: |
+| Cached file open | 584 / 667 / 791 | 708 / 791 / 875 | 1,250 / 5,584 / 6,332 | +11% / +701% |
+| Cached file read | 292 / 333 / 458 | 458 / 500 / 625 | 917 / 5,167 / 5,917 | +36% / +1,192% |
+| 512-byte OpenSSL-backed TLS write | 500 / 500 / 542 | 1,958 / 2,167 / 3,459 | 2,416 / 6,916 / 9,999 | +538% / +1,745% |
+
+For the same fixed batch, median guest CPU time was **1.91 s detached**, **3.47 s attached and unenrolled (+82%)**, and **7.45 s attached and enrolled (+290%)**. The enrolled trials reported audit losses under load. Production inference latency and CPU overhead remain unmeasured. [Full results and qualification procedure](docs/runtime-overhead.md#december-18-2026-linux-ab-results)
 
 ### Import signed receipts
 

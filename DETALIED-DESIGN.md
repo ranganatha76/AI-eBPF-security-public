@@ -894,7 +894,17 @@ The registration socket accepts up to 32 concurrent handlers, with a 16 KiB requ
 - **A supported Kubernetes cluster** can exercise namespaced discovery, in-place enrollment, workload-controller assignment, RuntimeClass and NRI pre-start enrollment, and canary and recovery behavior across nodes. Record Pod and container identity, applied revision, and the coverage report to distinguish live recovery from replacement.
 - **A Linux system with supported accelerator hardware** can validate physical device access and observed driver-library coverage. Test actual hardware behavior separately from fixtures and from observations of library calls.
 
-The [runtime overhead qualification procedure](docs/runtime-overhead.md) specifies detached, attached-unenrolled, and attached-enrolled baselines, operation and application latency, and evidence-loss budgets. The [measured Linux A/B results](docs/runtime-overhead.md#december-18-2026-linux-ab-results) show p50/p95/p99, fixed-work CPU overhead, and audit losses across all three attachment states. The simulated Mac receipts verify the console’s evidence workflow. They do not measure Linux enforcement overhead or establish driver and cluster compatibility.
+### Measure runtime overhead
+
+On December 18, 2026, a synthetic A/B benchmark saturated three vCPUs on an ARM64 Linux Lima VM. Each cell shows the median worker p50, p95, and p99 in nanoseconds.
+
+| Operation | Detached p50 / p95 / p99 (ns) | Attached, unenrolled p50 / p95 / p99 (ns) | Attached, enrolled p50 / p95 / p99 (ns) | p99 change from detached, unenrolled / enrolled |
+| --- | ---: | ---: | ---: | ---: |
+| Cached file open | 584 / 667 / 791 | 708 / 791 / 875 | 1,250 / 5,584 / 6,332 | +11% / +701% |
+| Cached file read | 292 / 333 / 458 | 458 / 500 / 625 | 917 / 5,167 / 5,917 | +36% / +1,192% |
+| 512-byte OpenSSL-backed TLS write | 500 / 500 / 542 | 1,958 / 2,167 / 3,459 | 2,416 / 6,916 / 9,999 | +538% / +1,745% |
+
+For the same fixed batch, median guest CPU time was **1.91 s detached**, **3.47 s attached and unenrolled (+82%)**, and **7.45 s attached and enrolled (+290%)**. The enrolled trials reported audit losses under load. Production inference latency and CPU overhead remain unmeasured. [Full results and qualification procedure](docs/runtime-overhead.md#december-18-2026-linux-ab-results)
 
 ### December 18, 2026 scale validation
 
