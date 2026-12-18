@@ -35,6 +35,8 @@ Start at the Guardrail console URL your administrator provides. Use an Operator 
 | **Compact tables** | Toggles a denser table layout. |
 | **Sign out** | Ends the browser session. Sign in again with the authorized role to use controls restricted to another role. |
 
+![Global search results for a lab collector and its policy](docs/user-guide/evidence/current-global-search.png)
+
 ### Start with your first workload
 
 1. Sign in as **Operator** and open **Setup → Guided setup**. Choose the intended **Setup collector** when one is available. Choose the **Enrollment method** for Linux or Kubernetes.
@@ -99,6 +101,10 @@ An item marked complete reflects the corresponding report. A connected host and 
 
 For executable-specific assignment, bind to the verified executable identity and inspect the reported applied workload profile. A network-only binding limits egress for the selected scope. A full profile can apply other enabled rules. Confirm precedence on the workload before promoting a change. Workload profile assignment
 
+#### Workload inventory
+
+![Workloads showing the discovered agent list and inventory tabs](docs/user-guide/evidence/current-workloads.png)
+
 ## 4. Enroll Kubernetes workloads
 
 ### Select a Kubernetes collector
@@ -141,6 +147,10 @@ For executable-specific assignment, bind to the verified executable identity and
 | **Kyverno** | Where enabled, approved labels and namespaces can cause the admission policy to select the correct RuntimeClass for a new Pod. An incompatible RuntimeClass can be rejected. |
 | **Containerd NRI** | Where enabled, approved labeled workloads can receive the startup hook through the default runtime. Confirm the actual coverage of the new Pod. |
 | **Node startup readiness** | Use **Deployments**, **Fleet Health**, and Pod inventory to confirm readiness and coverage before treating a restarted node's workload as protected. |
+
+#### Kubernetes workload inventory
+
+![Kubernetes Pods with the collector selector and an offline collector's reported state](docs/user-guide/evidence/current-kubernetes-pods.png)
 
 ## 5. Configure runtime policy
 
@@ -283,6 +293,16 @@ For **MCP argument scopes**, **Approved values** lists the exact values accepted
 3. Use **Release quarantine** with a reason. Wait for the collector to verify policy and identity before it resumes the workload. Check the heartbeat and enforcement again.
 4. To request a policy exception, scope it to the affected workload, permitted operation or destination, and a limited validity period. Record a reason, use a separate authorized Approver when required, and wait for collector application. Verify that the approved action works within scope and that normal enforcement resumes after revocation or expiry. Exceptions · Quarantine recovery conditions
 
+### Review one-time action approvals
+
+1. In **Manage → Action Approvals**, select **Pending** to review held requests that have time remaining. The console orders requests by expiry. Use **Review arguments** to expand the request.
+2. Check the requester, target server, tool, arguments, policy revision and expiry. Use **Approve once** or **Reject**, review the confirmation, then submit the decision.
+3. Use **History → View history** to review the recorded disposition, reviewer and consumption or expiry where reported. **Close details** collapses the row. A session without the required role shows how to obtain access.
+
+![Action Approvals in an Approver session showing the history of example MCP requests](docs/user-guide/evidence/current-action-approvals.png)
+
+![Action Approvals showing why a session without the Approver role cannot decide requests](docs/user-guide/evidence/current-approvals-role.png)
+
 ## 8. Investigate runs, decisions, and signed evidence
 
 ### Review a workload or agent run
@@ -294,6 +314,12 @@ For **MCP argument scopes**, **Approved values** lists the exact values accepted
 5. For **Behavior drift**, collect at least two eligible verified baselines and a subsequent run for the same scope, signer, and registered collector. In the new run, check flags for previously unseen tools, commands, destinations, identities, or sensitive access. Compare observed and blocked attempts separately.
 6. For **Database queries** and **RAG retrieval**, supply SDK metadata or supported OpenTelemetry span attributes. Record opaque query, table, index, collection, or document references and classification labels. Match SDK and trace evidence using trace and span IDs where available. Instrumentation steps
 
+#### Workload details and runs
+
+![Workload details with Overview, Runs, Access, and Coverage](docs/user-guide/evidence/current-workload-details.png)
+
+![Agent runs showing Completed runs and Run checkpoints for the selected workload](docs/user-guide/evidence/current-agent-runs.png)
+
 ### Investigate an incident and create a case
 
 1. Open **Investigate → Incidents**, filter by rule, workload, outcome, or rollout, and select **Investigate**. Use **Live denials** for recent collector reports and **Monitor impact** for would-block activity.
@@ -302,6 +328,16 @@ For **MCP argument scopes**, **Approved values** lists the exact values accepted
 4. Choose **Create case** when the incident requires tracked remediation. Add an owner, a remediation plan, and a status. Move the case to **Awaiting verification** with the exact target policy and revision.
 5. Deploy the fix. Collect a completed signed receipt from a run started after the plan was recorded, with the same applicable workload identity and expected revision. Choose **Verify deployment** with the receipt ID.
 6. Verify the case displays the deployment proof. For a fix that must change behavior, rerun the same test action and inspect the new verdict. Export the case or reopen it when a recurrence needs review.
+
+#### Incident investigation
+
+![Incident triage with search, outcome filters, and investigation controls](docs/user-guide/evidence/current-incidents.png)
+
+![Protected-file incident showing the kernel block and process information](docs/user-guide/evidence/current-incident-investigation.png)
+
+![Live denial feed with the lookback window and current empty state](docs/user-guide/evidence/current-live-denials.png)
+
+![Monitor impact with would-deny summaries](docs/user-guide/evidence/current-monitor-impact.png)
 
 ### Verify the signed record
 
@@ -317,6 +353,12 @@ For **MCP argument scopes**, **Approved values** lists the exact values accepted
 | **Case verification proof** | A signed receipt used as verification remains available under case retention, including prior case proof where retained. |
 | **Manual imports and collector-local evidence** | These have separate lifecycles. Check the original evidence source when the central console has aged out the record. |
 
+#### Receipt evidence and Decision Inspector
+
+![Verified receipt and its evidence timeline](docs/user-guide/evidence/current-signed-receipt.png)
+
+![Decision Inspector for a blocked file-open event with the attempted process and recorded rule](docs/user-guide/evidence/current-decision-inspector.png)
+
 ## 9. Control CI dependencies and agent tooling
 
 ### Review what agents can use
@@ -325,6 +367,12 @@ For **MCP argument scopes**, **Approved values** lists the exact values accepted
 2. Register an MCP server, plugin, skill, or hook. Record source, version or digest, and owner. Review the details panel. An authorized reviewer records a decision and note. Registration and approval are inventory metadata. Configure a gateway policy to govern runtime access to supported MCP tools.
 3. Run a supported HTTP MCP tool listing through the guarded gateway and deliver the completed signed receipt.
 4. Open **MCP tool changes → Compare definition**. Compare approved and observed description and argument-schema fingerprints, endpoint and identity information. Change an approved lab tool's description or schema, capture a new listing, and verify its new revision appears for review. Open the signed receipt from the comparison. Tooling review workflow
+
+#### Tooling inventory and MCP change review
+
+![Agent Tooling inventory with type, approval status, collector, and search filters](docs/user-guide/evidence/current-agent-tooling.png)
+
+![MCP tool change review showing approved and observed definition fingerprints](docs/user-guide/evidence/current-mcp-tool-comparison.png)
 
 ### Protect an agent-driven CI step
 
@@ -338,12 +386,16 @@ For **MCP argument scopes**, **Approved values** lists the exact values accepted
 3. Configure the runner's process, file, and network policies. Run a fixture workflow that reads a permitted file and attempts a protected lab action. Verify the wrapped step executes as planned and the expected policy verdict appears in its receipt.
 4. In **Investigate → CI Runs**, search by repository, commit, workflow, job, or step. Expand the correct run attempt, open signed step evidence, and confirm the runner-reported commit and workflow context. Each wrapped step scopes its own process tree. Protect other steps by configuring them individually. CI scope and configuration
 
+![CI Runs grouped by repository, workflow, attempt, job, and step](docs/user-guide/evidence/current-ci-runs.png)
+
 ### Guard public npm downloads
 
 1. Use your approved HTTPS package proxy. Confirm which advisory snapshot and minimum release age apply to the test.
 2. Set npm's registry to the approved proxy and use a fresh test cache. Review the lockfile registry mapping. Put approved-proxy egress on the install step's enforcing policy and verify direct registry access is denied.
 3. Try an allowed version, a known-bad lab version, a recent version, and a version with unavailable publish time while age policy is enabled. Use a pinned tarball request for one case to confirm the proxy applies policy to downloads as well as metadata.
 4. Open **Manage → Package Guard**. Filter by package and outcome, and expand a decision to check version, reason, advisory, published time, minimum release age, and when the version meets it. Cached and preinstalled packages, local artifacts, Git URLs, and other registries need separate controls.
+
+![Package Guard showing package versions, block reasons, and the minimum release age](docs/user-guide/evidence/current-package-guard.png)
 
 ## 10. Operate the fleet
 
@@ -360,6 +412,22 @@ For **MCP argument scopes**, **Approved values** lists the exact values accepted
 | **Search and navigation** | Press **Ctrl+K** or **⌘K**, choose a result, open the evidence item, and return using the labeled back control. Check selection, filters, and scroll restoration on the originating view. Use **Retry** for recoverable load failures. |
 | **Settings and access** | Create host groups and named users as a fleet administrator. Set scoped roles and test access with a Reader, Operator, and Approver. Verify an out-of-scope account cannot read the evidence. Review accepted changes in **Audit trail**. |
 | **Integrations** | Configure bundled Grafana, Prometheus, Loki, and OpenTelemetry or customer-managed endpoints and investigation links. Generate a scoped test incident, check queue and delivery time, then open the applicable dashboard. For signed OCSF evidence, verify the export with the configured public key. Integration setup |
+
+#### Monitor views
+
+![Operations Overview showing fleet items that need attention](docs/user-guide/evidence/current-operations-overview.png)
+
+![Fleet Health showing collector status and capacity summaries](docs/user-guide/evidence/current-fleet-health.png)
+
+![Coverage and Risk showing quick filters, evidence links, and JSON export](docs/user-guide/evidence/current-coverage-risk.png)
+
+#### Rollouts and investigation shortcuts
+
+![Deployments showing rollout status and desired versus applied revision](docs/user-guide/evidence/current-deployments.png)
+
+![Compare with Workloads and Policy revisions selectors](docs/user-guide/evidence/current-compare.png)
+
+![Saved views and the empty state before filters are saved](docs/user-guide/evidence/current-saved-views.png)
 
 ### Review collector upgrades and recovery
 
@@ -382,11 +450,31 @@ For **MCP argument scopes**, **Approved values** lists the exact values accepted
 | Approval stays pending or an approved call cannot be retried | Verify the expiry, assigned collector’s check-in, original request and session, current revision, and whether the approval was already consumed. |
 | A saved link asks for sign-in | Compare the origin and browser context with the current console. Sign in using an authorized role, then open the exact link again. |
 
+### Console administration
+
+Open **Settings** and choose the action you need. **Enrollment and discovery** opens the settings for the selected profile. **Security coverage** lists the supported controls and the evidence they can report. Use the following screens for day-to-day administration.
+
+![Settings with enrollment, fleet administration, audit, integration, and coverage entry points](docs/user-guide/evidence/current-settings.png)
+
+![Enrollment settings for automatic discovery and profile-level workload enrollment](docs/user-guide/evidence/current-enrollment-settings.png)
+
+![Security coverage catalog showing protection capabilities and evidence](docs/user-guide/evidence/current-security-coverage.png)
+
+In **Fleet administration**, review **Host groups**, **Collector membership**, **Named users**, and **Fleet roles**. In **Audit trail**, review the actor, action, target and time.
+
+![Fleet administration showing host groups and collector membership](docs/user-guide/evidence/current-fleet-administration.png)
+
+![Audit trail showing recorded policy and configuration activity](docs/user-guide/evidence/current-audit-trail.png)
+
+In **Integrations**, check delivery status, view available controls for configured destinations, or change the evidence links used by investigators. The console reports Prometheus, OpenTelemetry, OCSF, and Kubernetes OpenReports separately. The OpenReports exporter associates supported incident findings with the signed Pod UID in the target cluster. A destination without configuration displays **Not configured**.
+
+![Integration delivery status and investigation link settings](docs/user-guide/evidence/current-integrations.png)
+
 ## 11. Run the acceptance scenarios
 
 Check the applied revision before each probe. Record the workload and collector identity, timestamp, configuration, action, expected result, actual result, and receipt or observation. Capture the exact screen showing the relevant verdict. For command-line and burst tests, keep the original output and the before/after identity report with the screenshot. Use synthetic data and omit credentials, tokens, unredacted prompts, and sensitive payloads from attachments.
 
-**Evidence labels** · The screenshots come from the current console build on December 18, 2026. They illustrate the controls visible at capture time. The lab record describes prior runtime tests and their results. A test source link identifies a reproducible test. Capture an actual verdict in your environment when qualifying a rule.
+**Evidence labels** · The screenshots come from the current console build on December 18, 2026. They illustrate the controls visible at capture time. Approval, CI, tooling, package, and selected workload examples use an isolated lab dataset. The lab record describes prior runtime tests and their results. A test source link identifies a reproducible test. Capture an actual verdict in your environment when qualifying a rule.
 
 | Scenario | Pass condition | Evidence and remaining capture |
 | --- | --- | --- |
