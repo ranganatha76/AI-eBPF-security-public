@@ -1312,7 +1312,7 @@ Use **Monitor → Fleet Health** to review BPF map occupancy and growth errors, 
 
 ### Measure runtime overhead
 
-Use the [runtime benchmark and qualification procedure](docs/runtime-overhead.md) to compare Linux file and TLS latency across detached, attached-unenrolled, and attached-enrolled states. Qualify the intended policy against representative application traffic before promotion.
+Use the [runtime benchmark and qualification procedure](docs/runtime-overhead.md) to compare Linux file and TLS latency across detached, attached-unenrolled, and attached-enrolled states. See the [measured Linux A/B results](docs/runtime-overhead.md#december-18-2026-linux-ab-results). Qualify the intended policy against representative application traffic before promotion.
 
 ### Import signed receipts
 

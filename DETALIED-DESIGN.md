@@ -894,7 +894,7 @@ The registration socket accepts up to 32 concurrent handlers, with a 16 KiB requ
 - **A supported Kubernetes cluster** can exercise namespaced discovery, in-place enrollment, workload-controller assignment, RuntimeClass and NRI pre-start enrollment, and canary and recovery behavior across nodes. Record Pod and container identity, applied revision, and the coverage report to distinguish live recovery from replacement.
 - **A Linux system with supported accelerator hardware** can validate physical device access and observed driver-library coverage. Test actual hardware behavior separately from fixtures and from observations of library calls.
 
-The [runtime overhead qualification procedure](docs/runtime-overhead.md) specifies detached, attached-unenrolled, and attached-enrolled baselines, operation and application latency, and evidence-loss budgets. The simulated Mac receipts verify the console’s evidence workflow. They do not measure Linux enforcement overhead or establish driver and cluster compatibility.
+The [runtime overhead qualification procedure](docs/runtime-overhead.md) specifies detached, attached-unenrolled, and attached-enrolled baselines, operation and application latency, and evidence-loss budgets. The [measured Linux A/B results](docs/runtime-overhead.md#december-18-2026-linux-ab-results) show p50/p95/p99, fixed-work CPU overhead, and audit losses across all three attachment states. The simulated Mac receipts verify the console’s evidence workflow. They do not measure Linux enforcement overhead or establish driver and cluster compatibility.
 
 ### December 18, 2026 scale validation
 
