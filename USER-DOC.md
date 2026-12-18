@@ -1,8 +1,8 @@
 # Guardrail user guide
 
-Guardrail gives operators a way to discover workloads, monitor their behavior, enforce supported runtime policies on Linux and Kubernetes, and review the resulting evidence. This guide starts with the first protected workload and ends with a scenario checklist for qualifying an installation.
+Guardrail gives operators a way to discover workloads, monitor their behavior, enforce supported runtime policies on Linux and Kubernetes, and review the resulting evidence. Start with the first sign-in and complete the initial console setup. Follow the walkthroughs and screen reference to operate Guardrail and verify the result of each change.
 
-- [Install and sign in](#1-install-and-sign-in)
+- [First sign-in and guided setup](#1-first-sign-in-and-guided-setup)
 - [Create a policy and connect a collector](#2-create-a-policy-and-connect-a-collector)
 - [Enroll Linux workloads](#3-enroll-linux-workloads)
 - [Enroll Kubernetes workloads](#4-enroll-kubernetes-workloads)
@@ -13,49 +13,39 @@ Guardrail gives operators a way to discover workloads, monitor their behavior, e
 - [Control CI dependencies and agent tooling](#9-control-ci-dependencies-and-agent-tooling)
 - [Operate the fleet](#10-operate-the-fleet)
 - [Run the acceptance scenarios](#11-run-the-acceptance-scenarios)
+- [Screen and button reference](#12-screen-and-button-reference)
 
-## 1. Install and sign in
+## 1. First sign-in and guided setup
 
-### Plan the deployment
+Start at the Guardrail console URL your administrator provides. Use an Operator token for the first setup. The first session may have no profiles, collectors, workloads, or evidence.
 
-1. Choose a control-plane host for the console, API, and PostgreSQL. The console can run on a developer machine. Kernel enforcement runs on the Linux host or Kubernetes node where the workload executes.
-2. On each protected Linux host, check the supported OS and kernel matrix. Verify BTF, BPF LSM, cgroup v2, and bpffs with `sudo guardrail doctor` after installing the collector.
-3. Choose a disposable non-root workload for the first test. Use synthetic files and local endpoints. For Kubernetes, use a dedicated lab namespace and check the node runtime and the collector's Kubernetes permissions.
-4. Give operators a browser URL and collectors a reachable HTTPS control-plane URL. Use loopback HTTP only for a same-host development setup or through an appropriate local tunnel. An address starting with `127.0.0.1` resolves on the machine that opens it.
-
-### Start the console
-
-Choose one supported installation path.
-
-| Path | Steps |
+| Role | What you can do |
 | --- | --- |
-| Signed Linux installer | Download the console installer and its matching Sigstore bundle for the selected release. Verify the release identity with Cosign. Run the verified installer, then start the console session with its generated Operator token. Installer commands |
-| Docker Compose | Install Docker with the Compose plugin and OpenSSL. From the checkout, follow the commands below. Reuse the resulting secrets and trusted-key directory on restarts. |
-| Local macOS development | Start the dedicated PostgreSQL instance, start the Go control-plane API, and build and serve the React console. For live enforcement, connect a separate Linux collector. Native console commands |
+| **Reader / Viewer** | Inspect accessible hosts, profiles, workloads, evidence and reports. |
+| **Operator** | Manage policies, workload enrollment and assignments in scope. Request quarantine and temporary exceptions. |
+| **Approver** | Review applicable scoped exceptions and exact held MCP actions. See the target, arguments, requester and expiry before deciding where the action exposes them. |
+| **Fleet administrator** | Manage user access, public signing-key trust coordination, host groups, collector membership and console-wide settings. |
 
-For a new Compose deployment, run from the repository root:
+| Control | What it does |
+| --- | --- |
+| **Console token** and **Sign in** | Opens a session with the permissions assigned to the token. A newly opened browser tab may require sign-in. |
+| **Explore coverage** | Opens the public capability overview from the sign-in screen. |
+| **Search** or **Ctrl+K / ⌘K** | Opens console search. Search within the accessible fleet and open a matching item. |
+| **Host group scope** | Filters supported fleet lists to the selected group. Access to a record and write permissions still depend on your role. |
+| **Compact tables** | Toggles a denser table layout. |
+| **Sign out** | Ends the browser session. Sign in again with the authorized role to use controls restricted to another role. |
 
-```sh
-install -d -m 0755 "$PWD/console-public-keys"
-export GUARDRAIL_TRUSTED_KEYS_PATH="$PWD/console-public-keys"
-export GUARDRAIL_DB_PASSWORD="$(openssl rand -hex 32)"
-export GUARDRAIL_READER_TOKEN="$(openssl rand -hex 32)"
-export GUARDRAIL_OPERATOR_TOKEN="$(openssl rand -hex 32)"
-./deploy/console/observability/start.sh --wait --wait-timeout 120
-```
+### Start with your first workload
 
-Save the generated secrets in the deployment's secret store. Open the console on port `5173` by default. Review port settings for custom installations.
+1. Sign in as **Operator** and open **Setup → Guided setup**. Choose the intended **Setup collector** when one is available. Choose the **Enrollment method** for Linux or Kubernetes.
+2. Create the first policy with a narrow test scope. Start supported enforcement features in **Monitor** so you can review what would be blocked before enforcement.
+3. If the collector list is empty, use **Add Linux Host** and choose the intended platform. **Register Kubernetes node** in Guided setup also opens that form. Follow [Create a policy and connect a collector](#2-create-a-policy-and-connect-a-collector).
+4. Enroll the workload, confirm the applied policy revision and reported coverage, then exercise an approved test action. Open the signed receipt to verify the first recording.
+5. Use each guided step's action to open the related screen. **Refresh setup** rechecks readiness, enrollment, policy and evidence. **Enrollment troubleshooting** explains which prerequisite or report is missing. **View rollout** opens the selected collector's applied policy and readiness.
 
-### Pick the right session
+![Guided setup in the current Operator console](docs/user-guide/evidence/current-guided-setup.png)
 
-1. Open the console and enter the token provided by your administrator.
-2. Read the session badge near the top of the screen. A Reader session shows **Policies** and **Hosts** for inspection. An authorized Operator can use **Create Policy**, **Enroll & Assign**, and **Add Linux Host**. The collector's host group also affects which controls appear.
-3. Sign out and use the authorized role when an action calls for it. Use an Approver session for held actions and applicable reviews. Use the fleet administrator account to manage access and host groups.
-4. Open evidence links from the same signed-in console. A different origin, browser profile, private window, or expired session can prompt for sign-in. Open the link with the same origin and an account with access to the evidence. Use the console's own evidence links and back controls to return to your investigation.
-
-![Reader enrollment guidance](docs/user-guide/evidence/reader-access.png)
-
-*UI capture · Reader access and guidance to switch to an authorized Operator.*
+An item marked complete reflects the corresponding report. A connected host and an applied default profile are separate from a covered workload. Choose a specific workload and confirm coverage before relying on a rule.
 
 ## 2. Create a policy and connect a collector
 
@@ -67,29 +57,18 @@ Save the generated secrets in the deployment's secret store. Open the console on
 4. Resolve validation errors. Use **Impact Preview** when the profile has earlier signed runs. Review replay results and unknown outcomes.
 5. Choose **Review changes** and inspect the affected scope, then publish. Record the revision. Review the **Canary** step before widening a later change.
 
-![Policy editor showing Scope, Rules, Impact Preview, and Canary](docs/user-guide/evidence/policy-editor.png)
+![Current policy editor with Scope, Rules, Impact Preview and Canary](docs/user-guide/evidence/current-policy-scope.png)
 
-*UI capture · The policy editor showing the four stages.*
+### Register your first collector in the console
 
-### Install and register a Linux collector
+1. Open **Setup → Add Linux Host**. Choose **Linux host** or **Kubernetes node** in **Collector platform**. Choose an existing saved **Default policy profile** and the host group where available. Enter the **Guardrail control plane URL** reachable from that host and optionally a **Host display name**.
+2. Choose **Register host**. Give the generated host credential only to the administrator or managed process responsible for that collector. The registration row is pending until that collector checks in.
+3. Choose **Refresh** and wait for **Online**. Compare the displayed **Applied** revision with the desired revision under **View rollout**.
+4. Use **Enroll workloads** to open enrollment for that host. Use **Manage workload assignments** to review policy bindings and **Scoped exceptions** to review temporary overrides.
+5. Expand **Linux fleet readiness**, **Host diagnostics**, **Applied workload profiles**, or **Kubernetes Service destinations** for reported details. **Manage host** provides the permitted naming and key controls. Open **Receipt delivery** to review its state, and **View evidence** to open signed evidence for the collector.
+6. **Close registration** hides the form. Search under **Registered hosts** to locate a host, profile, or ID.
 
-1. Open **Add Linux Host**, choose the saved default profile and host group where available, and enter the control-plane URL reachable from the Linux host. Add a display name if helpful.
-2. Download the host-specific JSON credential and transfer it privately to that host. Protect the file and use one credential for each collector.
-3. Install a verified collector. Use the signed installer, verified Debian package, or the supported Linux container deployment. For a signed Debian package, run from a trusted checkout:
-
-   ```sh
-   sudo ./deploy/packages/install-signed-deb.sh ./agent-guardrail_VERSION_ARCH.deb ./agent-guardrail_VERSION_ARCH.deb.sigstore.json
-   sudo guardrail enroll < guardrail-collector.json
-   sudo guardrail doctor
-   ```
-
-   For the signed collector installer, verify the bundle first and pass the downloaded credential file to the verified installer. Signed collector installer steps
-4. Open **Hosts** or **Deployments**. Wait for **Online**, confirm the collector name and last check-in, then compare desired and applied revisions. Under **Host diagnostics**, inspect reported package and kernel readiness, policy modes, and continuity where configured.
-5. Remove the transient local copy of the downloaded credential after successful installation. Keep the root-owned credential and private collector state on the collector.
-
-![Online Linux collector with an applied profile](docs/user-guide/evidence/linux-host.png)
-
-*Lima lab · Registered collector online with policy revision applied.*
+![Current collector registration screen with the platform and profile selectors](docs/user-guide/evidence/current-hosts.png)
 
 ### Set up receipt trust and delivery
 
@@ -116,20 +95,18 @@ Save the generated secrets in the deployment's secret store. Open the console on
 | Managed systemd | Configure the collector's managed cgroup root and deploy a dedicated non-root service in the configured slice. Start the service using the managed service setup. Verify the unit, active PID, applied profile, and coverage under **Managed systemd services**. Use the startup gate when protection must be confirmed before starting. |
 | Startup launcher or Python SDK | Use the documented startup launcher or SDK and application evidence when the app needs to enroll at launch or report application telemetry. These paths use the collector socket and an authorized workload identity. Check receipt creation and scope after the run. |
 
+![Current Enroll and Assign host selection](docs/user-guide/evidence/current-enroll-assign.png)
+
 For executable-specific assignment, bind to the verified executable identity and inspect the reported applied workload profile. A network-only binding limits egress for the selected scope. A full profile can apply other enabled rules. Confirm precedence on the workload before promoting a change. Workload profile assignment
-
-![Linux guided setup before final verification](docs/user-guide/evidence/linux-setup.png)
-
-*UI fixture · The guided workflow checks host, enrollment, policy, and evidence separately.*
 
 ## 4. Enroll Kubernetes workloads
 
-### Prepare the cluster
+### Select a Kubernetes collector
 
-1. Choose the workload namespaces and Linux nodes. For in-place enrollment, use a supported rootful containerd/runc and systemd-managed cgroup v2 installation.
-2. Create a Kubernetes default profile. Deploy a collector per eligible node with the Helm chart and node setup. Supply a trusted image, collector credentials, and Kubernetes API permissions for the intended inventory and owner chain. Check each node's registration and last report.
-3. For in-place inventory, set `collector.inPlaceEnrollment: true` and list permitted namespaces in `collector.inventoryNamespaces`. A host-installed collector uses the corresponding adoption settings.
-4. In **Enroll & Assign → Kubernetes workload**, select the collector and wait for a fresh inventory. Use **All workloads** or filter using namespace or Pod labels. Inventory is scoped to configured namespaces and permissions.
+1. Open **Enroll & Assign → Kubernetes workload** and select a connected collector reporting the intended node and cluster.
+2. Use **Enrollment settings** to review the assigned Kubernetes profile's configured cgroup root and policy UID. Inventory and in-place enrollment depend on which namespaces and permissions your platform administrator enabled.
+3. Under **Show workloads**, choose **All workloads** or **AI-labeled workloads**. Use comma-separated `key=value` selectors in **Namespace labels** and **Pod labels**. Refresh before selecting a Pod. A visible Pod can have zero enrolled containers.
+4. Expand **Enroll by label** for the current-Pod workflow. Expand **Enroll replacement Pods** for a template example. Choose the **Workload template** type and use **Copy Pod template patch** to copy the matching YAML snippet. The button only copies the snippet.
 
 ### Apply a policy to a running workload
 
@@ -155,22 +132,52 @@ For executable-specific assignment, bind to the verified executable identity and
 5. Publish the assignment. Verify the applied policy and the count of covered containers. Repeat the `kubectl` query and compare UID and restart count for the existing Pod. Exercise one harmless permitted action and one expected denial after applying Enforce.
 6. Optionally add the `ai-agent: "true"` label for label-driven enrollment in an enabled namespace. Add it to the Pod template for replacements. Explicit in-place assignments can enroll eligible unlabeled Pods. Coverage begins after installation of the policy.
 
-![Kubernetes inventory with All workloads and label filters](docs/user-guide/evidence/kubernetes-setup.png)
+### Choose between running-Pod and startup coverage
 
-*UI fixture · Kubernetes enrollment inventory and discovery filters.*
-
-### Require coverage at startup
-
-- **RuntimeClass** · On prepared nodes, install the Guardrail containerd runtime handler and OCI hook, then use the configured RuntimeClass in the Pod template. Verify enrollment on a newly created test Pod.
-- **Kyverno** · Where configured, mark the approved namespace and workload template. Verify that a qualifying new Pod receives the Guardrail RuntimeClass, and that the admission policy rejects a conflicting runtime. Keep admission and label changes scoped to authorized administrators.
-- **NRI** · On compatible dedicated containerd nodes, install and configure the Guardrail NRI plugin and validator. A labeled workload in an approved namespace can receive the same startup hook through the default runtime. Test a labeled workload and plugin unavailability on a dedicated lab node. Use separate namespaces for the NRI path and Kyverno RuntimeClass requirements.
-- **Node reboot gate** · On a prepared worker with independent Kubernetes API reachability, configure the readiness publisher, kubelet dependency, and managed startup hook. Reboot a disposable node and check that the readiness label returns only after the collector is ready. Verify the workload's new startup and coverage report. Startup and reboot configuration
-
-Observe the difference between adopting a running container and protecting it before application startup. To test already-open resources, open a harmless lab file before an in-place enrollment and open a second file after coverage. The initial enforcement guarantee covers the latter operation. Startup enrollment options
+| Path | What users should verify |
+| --- | --- |
+| **In-place enrollment** | An eligible existing Pod starts reporting covered containers after the policy applies. Compare its UID and restart count before and after. Earlier activity and already-open resources are outside the initial enforcement guarantee. |
+| **RuntimeClass** | A workload configured to use the prepared Guardrail runtime gets the startup hook on new Pods. Check policy and container coverage after startup. |
+| **Kyverno** | Where enabled, approved labels and namespaces can cause the admission policy to select the correct RuntimeClass for a new Pod. An incompatible RuntimeClass can be rejected. |
+| **Containerd NRI** | Where enabled, approved labeled workloads can receive the startup hook through the default runtime. Confirm the actual coverage of the new Pod. |
+| **Node startup readiness** | Use **Deployments**, **Fleet Health**, and Pod inventory to confirm readiness and coverage before treating a restarted node's workload as protected. |
 
 ## 5. Configure runtime policy
 
-Open **Create Policy → select profile → Rules**, choose a control, enter the lab scope, validate, and publish. Confirm the applied revision on the host and workload. Where supported, run each operation in **Monitor** and inspect would-deny evidence, then apply **Enforce** and repeat both the allowed and denied controls. **Off** pauses the selected control as described in the rule, and preserves saved settings. Check the collector's report after any mode change.
+### Understand Off, Monitor, and Enforce
+
+Open **Create Policy → select profile → Rules**. Set each control's mode independently. The mode you see in the editor is a draft until you review and publish it. A published revision is the desired state. Confirm the collector's **Applied** revision and the workload's **Coverage** before testing.
+
+| Mode | What Guardrail does | Where to check |
+| --- | --- | --- |
+| **Off** | Pauses the selected kernel control and leaves its saved configuration available. The gateway's **Off** mode closes access through that profile and preserves its rules. Other enabled controls continue in their own modes. | **Workloads → Coverage** and **Hosts → Host diagnostics** show the collector's reported modes. **Review changes** shows what is being paused. |
+| **Monitor** | Evaluates covered activity against the configured rule. A matching denial is recorded as **Would deny**, and that control lets the action proceed. Linux permissions, other Enforce controls, quarantine and coverage safeguards can still stop it. In gateway Monitor, supported calls are forwarded and would-deny or would-require-approval outcomes are recorded. | Use **Incidents → Monitor impact** or a profile's **Review live impact** for recent counts. Open the signed receipt for the recorded decision when capture and delivery are enabled. |
+| **Enforce** | Applies the configured verdict to covered activity. It can block a file, process, destination or tool action, hold a gateway call for approval, or redact supported content depending on the control. | Compare **Blocked** or the exact gateway result with a permitted test action. Inspect the attempted actor, target, rule and applied revision. |
+
+| Policy control | Modes and scope |
+| --- | --- |
+| **File protection**, **Network egress**, **Sensitive data egress** | Off, Monitor, Enforce. These operate independently. A path can have both an access-denial rule and a classification label. |
+| **Executable allowlist** | Off, Monitor, Enforce when configured. Review **Unlisted executables** and the separate allowed and blocked lists. A matching block wins. With deny-unlisted, include required workload entry points and helpers before enforcement. |
+| **Privilege & Process Protection** | Separate Off, Monitor and Enforce selectors for **Privilege changes** and **Process memory access**. Existing profiles may start with both Off. |
+| **AI & MCP Gateway** | Off, Monitor, Enforce for the gateway, with its own target rules, argument scopes, approvals and run limits. Prompt and MCP tool-output protection have separate Monitor, Block or Redact settings that apply on supported paths. |
+| **GPU policies** | Accelerator access supports Off, Monitor and Enforce on a supported profile. The tab can be unavailable for a profile without accelerator settings. Device policy and runtime-library observations have different coverage. |
+| **TLS audit** and **Runtime findings** | Monitor records observations. Off pauses the observation feature. They have no Enforce mode of their own. A related runtime finding can still reference a denial from another control. |
+| **Publish signed receipts** | Separate on/off setting for capture. **Receipt delivery** controls upload to the console. Recordings and delivery queues follow their own retention and completeness rules. |
+| **Workload enrollment and AI discovery** | Enrollment controls scope. Discovery can identify an agent without proving enforcement. Turning enrollment off prevents new enrollment and pauses coverage for affected workloads. Confirm scope after re-enabling. |
+
+**Monitor all enabled enforcement features** changes supported enabled controls in the draft, including configured executables, eligible process controls and the gateway when Enforce is enabled. **Return to enforcement** switches those monitored rules back to enforcement mode in the draft. Controls set to Off stay off. Review each proposed change before publishing either bulk action. **Impact Preview** replays supported decisions from recorded runs. **Monitor impact** reflects actual new activity under the applied Monitor policy.
+
+**Assignment Monitor** is a separate workload override. For a Kubernetes assignment, choose **Monitor** to preview the selected policy just for the matching workloads. **Use the policy’s configured modes** removes that override for the assignment. The shared profile keeps its own modes.
+
+### Verify the three modes on a test workload
+
+1. Choose a disposable enrolled workload and an otherwise permitted test file or destination. Preserve an unrelated permitted action as a control. Use the same workload and target in each phase.
+2. Publish the specific feature in **Off**. Confirm the applied revision and look for no verdict from that feature. The operation result may still reflect other configured controls.
+3. Publish **Monitor**. Confirm the applied revision, repeat the action and look for **Would deny** in Monitor impact or the signed timeline. Compare against the permitted control.
+4. Publish **Enforce** for that feature. Confirm the applied revision again, then check the tested action is blocked and the permitted action still works. Open the signed decision and match the rule, process and revision.
+5. For the **gateway**, run a separate check. Off closes the configured gateway path. Monitor forwards supported calls and records decisions. Enforce applies the configured allow, deny, hold or content behavior. Review these outcomes in the gateway decision timeline.
+
+![Current policy Rules with Network egress mode and bulk Monitor control](docs/user-guide/evidence/current-policy-rules.png)
 
 ### Files, executables, privilege, and memory
 
@@ -197,9 +204,7 @@ printf 'shell PID %s, protected path %s\n' "$$" "$lab_dir/protected.txt"
 | Privilege changes | Set **Privilege & Process Protection → Privilege changes** to Monitor and then Enforce in a disposable lab. Use a controlled test identity and the qualification fixture to request a transition from non-root to host effective UID 0. Check a non-root operation as the control. Linux may independently deny an attempt. | Verify the Guardrail rule and revision. A capability-only change and a host UID 0 transition are different events. Privilege control |
 | Process memory access | Enroll two benign dummy processes separately, even if they share a UID. Exercise a new cross-enrollment request using the supported test fixture and compare an in-enrollment control subject to normal Linux permissions. Supported request paths cover debugger attach, `process_vm_readv`, `process_vm_writev`, and a new open of `/proc/<pid>/mem`. | Check the requesting process, target PID, Guardrail rule, and outcome. The rule examines new requests and preserves existing descriptor lifetimes. Memory control |
 
-![Signed Linux file denial investigation](docs/user-guide/evidence/investigated-denial.png)
-
-*Lima lab · A recorded kernel file denial appears in Incident investigation with the process, reason, and signed receipt entry point. This capture shows a direct actor. For a blocked child, expand **Process tree** and look for the enrolled root and its descendant where ancestry is recorded.*
+![Current Privilege and Process Protection mode selectors](docs/user-guide/evidence/current-privilege-process.png)
 
 ### Network, TLS, and data movement
 
@@ -239,12 +244,12 @@ A finding is a reason to investigate. Check the signed evidence and application 
 
 ## 6. Configure model and tool controls
 
-### Connect approved gateway targets
+### Use an approved gateway target
 
-1. Start the gateway on the collector host with its own service identity and collector socket access. Configure target endpoints, the gateway trust mapping, and client mTLS. Keep upstream credentials with the gateway.
-2. Configure the workload's client to use the gateway and its supported enrollment headers. Verify the enrollment is active and outbound policy constrains direct access where the gateway is your enforcement boundary.
-3. In **Rules → AI & MCP Gateway**, configure a named OpenAI-compatible provider and model, an HTTP MCP server and tool, or approved Jira Cloud or Confluence Cloud operations. Test a permitted target and an unapproved target from the same workload.
-4. Confirm the gateway profile revision and outcome in **Agent Runs** or **Signed receipts → Evidence timeline → AI & MCP Gateway**. For local stdio MCP, use separate process, file, and network controls where applicable.
+1. Confirm the target name with your administrator and use the configured HTTPS gateway from an enrolled client. The gateway uses workload authentication and its configured upstream credential.
+2. In **Create Policy → Rules → AI & MCP Gateway**, set **Gateway mode** and enter the exact configured target name. Use **Model providers**, **MCP servers**, and the **Jira Cloud** or **Confluence Cloud** action lists to scope use.
+3. Test one permitted target and one unapproved target with a disposable workload. Confirm direct upstream routes are restricted where gateway policy is the intended boundary.
+4. Inspect **Agent Runs** or **Signed receipts → Evidence timeline → AI & MCP Gateway** for the policy revision and verdict. **Include request bodies in signed receipts** is a separate opt-in that also requires compatible gateway configuration. Supported content protection can suppress capture. Local stdio MCP calls use the applicable process, file and network controls.
 
 | Control | Steps and acceptance |
 | --- | --- |
@@ -254,11 +259,11 @@ A finding is a reason to investigate. Check the signed evidence and application 
 | Prompt and tool-output protection | Set separate Monitor, Block, or Redact modes for model prompts and MCP responses. Use dummy credentials, a synthetic email, or a test payment-card number. Inspect returned/redacted JSON and the recorded categories. Try an unsupported body under the configured policy. Supported request paths and behavior |
 | Delegated identity | Report stable opaque user, agent, and sub-agent references through the SDK. Configure the credential reference and declared scope at the gateway. Make an allowlisted call with an extra downstream scope. Inspect **Delegated identity** for the verified enrollment and gateway identity, the reported application identities, and the scope expansion. Identity setup and scope semantics |
 
-![One-time MCP approval with exact arguments](docs/user-guide/evidence/one-time-approval.png)
+Use **Tool calls per run**, **Model calls per run**, **Upstream failures per run**, **Run duration in seconds**, and **Reserved model output tokens per run** to set limits independently. A blank field disables that limit. The output budget reserves the supported request's declared maximum. It does not measure the provider bill. Review **Decision Inspector** to distinguish a rejected destination, argument scope, approval requirement, run limit, or content verdict.
 
-*UI fixture · An Approver can review the exact held MCP call and its expiry.*
+For **MCP argument scopes**, **Approved values** lists the exact values accepted for the argument. **Values that require approval** selects the higher-risk subset. **Text requiring approval** holds edits for review when the text is supplied as an argument. The original authorization is bound to the workload, policy revision and exact request. Check **History** to see the decision and whether it was used.
 
-[Approval history screenshot](docs/user-guide/evidence/approval-history.png)
+![Current AI and MCP Gateway rules, modes and run limits](docs/user-guide/evidence/current-gateway-rules.png)
 
 ## 7. Manage changes and respond
 
@@ -269,13 +274,7 @@ A finding is a reason to investigate. Check the signed evidence and application 
 3. Review changed outcomes, unchanged outcomes, and unknowns. Expand the drill-down to an action and its evidence. To test current conditions with a live workload, use Monitor mode independently and review **Monitor impact**.
 4. Select **Canary**. Choose a small collector set, review the confirmation, publish to the canary, then wait for collector acknowledgment of the desired revision. Open one workload per target to review effective coverage and run positive and negative actions.
 5. Promote when the canary results match expectations. On a regression, choose the earlier revision for rollback and confirm the restored policy becomes applied. Run the same checks after rollback.
-6. For **Policy as code**, configure an approved source, submit the staged policy change with its provenance, review required validation and scope, and publish or reject it. Export a revision when supplying files for standalone Linux deployment. Policy as code
-
-![Policy impact preview with recorded-run drill-down](docs/user-guide/evidence/policy-impact.png)
-
-*UI fixture · Replay results can be inspected before release.*
-
-[Policy validation screenshot](docs/user-guide/evidence/policy-validation.png) · [Canary review screenshot](docs/user-guide/evidence/canary-review.png) · [Rollback review screenshot](docs/user-guide/evidence/rollback-review.png)
+6. For **Policy as code**, use a configured approved source and submit the staged policy change with its provenance, review required validation and scope, and publish or reject it. Export a revision when supplying files for standalone Linux deployment. Policy as code
 
 ### Quarantine and scoped exceptions
 
@@ -304,16 +303,19 @@ A finding is a reason to investigate. Check the signed evidence and application 
 5. Deploy the fix. Collect a completed signed receipt from a run started after the plan was recorded, with the same applicable workload identity and expected revision. Choose **Verify deployment** with the receipt ID.
 6. Verify the case displays the deployment proof. For a fix that must change behavior, rerun the same test action and inspect the new verdict. Export the case or reopen it when a recurrence needs review.
 
-![Incident case with verified collector deployment](docs/user-guide/evidence/case-verification.png)
-
-*UI fixture · A case showing verified collector deployment and its linked evidence.*
-
 ### Verify the signed record
 
 1. With receipt publishing enabled, inspect the running workload's checkpoints. Check sequence and the verified chain head where present. Export the verified head if you need an independent chain reference.
 2. End the lab session to seal a final receipt, then open the archive or import the signed file. The latest verified checkpoint or final receipt contributes the recording's incident counts, so repeated uploads do not multiply the displayed total.
 3. Verify the downloaded receipt with the trusted collector public key. Review its timestamps, workload attribution, applied policy, and any capture gaps. Receipt replay and Sigstore export
 4. For managed evidence, plan around seven days of central receipt body and activity retention. Case verification receipts remain available under the case retention rules. Policies, assignments, users, roles, and case history have separate lifecycles. Exact retention windows
+
+| Evidence age or status | What you can expect |
+| --- | --- |
+| **Recent live denials and monitor impact** | A short live window. Use signed receipts for independent verification after the live window. |
+| **Managed receipt body, incident activity, traces and package decisions** | The normal central retention window is seven days. Receipt summaries and hashes have separate lifetimes. An aged incident case can remain after its ordinary activity rolls off. |
+| **Case verification proof** | A signed receipt used as verification remains available under case retention, including prior case proof where retained. |
+| **Manual imports and collector-local evidence** | These have separate lifecycles. Check the original evidence source when the central console has aged out the record. |
 
 ## 9. Control CI dependencies and agent tooling
 
@@ -323,12 +325,6 @@ A finding is a reason to investigate. Check the signed evidence and application 
 2. Register an MCP server, plugin, skill, or hook. Record source, version or digest, and owner. Review the details panel. An authorized reviewer records a decision and note. Registration and approval are inventory metadata. Configure a gateway policy to govern runtime access to supported MCP tools.
 3. Run a supported HTTP MCP tool listing through the guarded gateway and deliver the completed signed receipt.
 4. Open **MCP tool changes → Compare definition**. Compare approved and observed description and argument-schema fingerprints, endpoint and identity information. Change an approved lab tool's description or schema, capture a new listing, and verify its new revision appears for review. Open the signed receipt from the comparison. Tooling review workflow
-
-![MCP tool definition comparison](docs/user-guide/evidence/mcp-tool-review.png)
-
-*UI fixture · A changed MCP definition awaiting review, with baseline and observed fingerprints.*
-
-[Tooling details screenshot](docs/user-guide/evidence/tooling-details.png)
 
 ### Protect an agent-driven CI step
 
@@ -342,20 +338,12 @@ A finding is a reason to investigate. Check the signed evidence and application 
 3. Configure the runner's process, file, and network policies. Run a fixture workflow that reads a permitted file and attempts a protected lab action. Verify the wrapped step executes as planned and the expected policy verdict appears in its receipt.
 4. In **Investigate → CI Runs**, search by repository, commit, workflow, job, or step. Expand the correct run attempt, open signed step evidence, and confirm the runner-reported commit and workflow context. Each wrapped step scopes its own process tree. Protect other steps by configuring them individually. CI scope and configuration
 
-![CI evidence grouped by repository, workflow, job, and step](docs/user-guide/evidence/ci-runs.png)
-
-*UI fixture · Signed step evidence listed under separate run attempts.*
-
 ### Guard public npm downloads
 
-1. Deploy the Guardrail package proxy at the approved HTTPS endpoint. Supply an approved OSV advisory snapshot and optionally a minimum package release age.
+1. Use your approved HTTPS package proxy. Confirm which advisory snapshot and minimum release age apply to the test.
 2. Set npm's registry to the approved proxy and use a fresh test cache. Review the lockfile registry mapping. Put approved-proxy egress on the install step's enforcing policy and verify direct registry access is denied.
 3. Try an allowed version, a known-bad lab version, a recent version, and a version with unavailable publish time while age policy is enabled. Use a pinned tarball request for one case to confirm the proxy applies policy to downloads as well as metadata.
 4. Open **Manage → Package Guard**. Filter by package and outcome, and expand a decision to check version, reason, advisory, published time, minimum release age, and when the version meets it. Cached and preinstalled packages, local artifacts, Git URLs, and other registries need separate controls.
-
-![Package decisions and release-age details](docs/user-guide/evidence/package-guard.png)
-
-*UI fixture · Package decisions for too-recent, known-bad, unverified-time, and allowed versions.*
 
 ## 10. Operate the fleet
 
@@ -373,31 +361,12 @@ A finding is a reason to investigate. Check the signed evidence and application 
 | **Settings and access** | Create host groups and named users as a fleet administrator. Set scoped roles and test access with a Reader, Operator, and Approver. Verify an out-of-scope account cannot read the evidence. Review accepted changes in **Audit trail**. |
 | **Integrations** | Configure bundled Grafana, Prometheus, Loki, and OpenTelemetry or customer-managed endpoints and investigation links. Generate a scoped test incident, check queue and delivery time, then open the applicable dashboard. For signed OCSF evidence, verify the export with the configured public key. Integration setup |
 
-![Operations Overview with work requiring attention](docs/user-guide/evidence/operations-overview.png)
+### Review collector upgrades and recovery
 
-*UI fixture · Operations Overview links pending work to its source.*
-
-![Coverage and risk with owners, suggested actions, and evidence](docs/user-guide/evidence/coverage-risk.png)
-
-*UI fixture · Coverage checks and evidence links in an Operator session.*
-
-![Fleet delivery health and BPF map status](docs/user-guide/evidence/fleet-health.png)
-
-*Scale lab · Fleet Health for the reported collector. Read usage, drops, and queue state with the report timestamp.*
-
-[Current navigation screenshot](docs/user-guide/evidence/navigation.png) · [Retry state screenshot](docs/user-guide/evidence/request-retry.png) · [Saved views screenshot](docs/user-guide/evidence/saved-views.png) · [Workload comparison screenshot](docs/user-guide/evidence/compare-workloads.png)
-
-### Upgrade and recover
-
-1. **Linux package canary** · Choose an independently running managed systemd lab workload with supported continuity enabled. Verify candidate and rollback packages and their bundles. Record the applied policy, service PID and start time, and a signed test verdict. Run the signed package canary and check readiness and identity, then verify another denial and fresh signed delivery. Test rollback with the known previous package. Test reboot coverage separately using the configured startup gate. Confirm capture and receipt delivery recovered.
-2. **Kubernetes collector upgrade** · Prepare a signed candidate image, a signed rollback image, and a two-node lab with covered Pods on each node. Record UIDs, per-container coverage, applied revision, and restart counts. Run the node-by-node upgrade tool and verify a newer report after each replacement. In a dedicated lab run, exercise a failure on the first node and check the rollout pauses before touching the next node. Test rollback, then drain one lab node and verify the new Pod's identity and coverage on the destination. Reboot continuity and collector-replacement continuity are separate checks.
-3. **Control-plane partition** · In an isolated lab, interrupt the collector's management connection while keeping the workload probes reachable. Verify the last valid applied policy, effective rules with their feature-specific TTL behavior, stalled check-ins, and queued receipts. Restore connectivity and check acknowledged revisions and delivery.
-4. **Map and audit pressure** · Inspect Fleet Health before and after controlled load. Observe growth, constrained state, insertion failures, kernel and user-space drops, and delivery backlog. Check that signature verification and reported losses describe the actual coverage. Use the documented lab tests and follow the specific failure behavior for DNS, expired policy, and unrecoverable capacity constraints.
-5. **Qualification benchmarks** · Run the runtime overhead procedure with your actual workload and record latency, CPU, and audit loss. The repository A/B numbers are synthetic ARM64 Lima results. Use the separate scale report for Linux and Kubernetes lab growth, audit pressure, and the simulated 10,000-collector control plane.
-
-![Deployments with desired and applied revisions, reported readiness, and rollback status](docs/user-guide/evidence/deployments.png)
-
-*UI fixture · Compare desired and applied state and the reported rollback result.*
+- After a Linux collector change, check the reported package and kernel readiness, continuity, service identity, applied revision and receipt delivery. Check a new test verdict after any restart or rollback.
+- After a Kubernetes collector change, inspect each node's fresh report and compare Pod UID, per-container coverage, policy revision and restart count. Treat stale coverage as unconfirmed until a new report arrives.
+- During a control-plane partition, consult last check-in, the last applied revision and receipt backlog. After recovery, confirm the collector acknowledges changes and delivers new evidence. Policy validity and DNS behavior depend on the control.
+- Under audit pressure, check map growth, insertion failures, kernel losses and queue/recorder drops alongside the signed evidence. Read data gaps as reported.
 
 ### Troubleshoot common conditions
 
@@ -405,7 +374,7 @@ A finding is a reason to investigate. Check the signed evidence and application 
 | --- | --- |
 | Setup actions are missing | Check the session badge and host group scope. Verify the named user's role in **Settings → Fleet administration**. |
 | Console opens but has no data | Verify API readiness and PostgreSQL connectivity. In a native setup, check the configured API port matches the UI proxy. Try the page's retry control after restoring service. |
-| Host never checks in | On the Linux host, run `sudo guardrail doctor`, `sudo systemctl status agent-guardrail-collector`, and `sudo journalctl -u agent-guardrail-collector -n 80` for a packaged collector. Check URL, TLS trust, credential ownership, assigned profile, and reachability. |
+| Host never checks in | Check **Host diagnostics**, last check-in, assigned profile, and the control-plane URL from the collector. Ask the host administrator for the collector readiness and credential check when the console has no recent report. |
 | Desired and applied revisions differ | Check the last collector response and policy validation. Confirm the correct default profile, workload override, approval, and canary scope. Recheck after a fresh report. |
 | Pod is visible and coverage is incomplete | Check the freshness of inventory, namespace configuration, assigned UID/owner, runtime, and each container's coverage. Confirm applicable startup or in-place options and the collector's Kubernetes permissions. |
 | Expected decision is missing | Confirm the action was performed by an enrolled process after the applied revision and capture began. Check rule priority, mode, recent telemetry, and capture loss. |
@@ -417,28 +386,28 @@ A finding is a reason to investigate. Check the signed evidence and application 
 
 Check the applied revision before each probe. Record the workload and collector identity, timestamp, configuration, action, expected result, actual result, and receipt or observation. Capture the exact screen showing the relevant verdict. For command-line and burst tests, keep the original output and the before/after identity report with the screenshot. Use synthetic data and omit credentials, tokens, unredacted prompts, and sensitive payloads from attachments.
 
-**Evidence labels** · **Lab capture** shows a real lab console for the stated scenario. **UI fixture** verifies the screen or workflow with supplied test data. **Lab record** links to retained test results or logs. **Test source** identifies automated coverage that can be run to reproduce a result. **Capture in target lab** indicates the guide has no direct screenshot of that specific outcome.
+**Evidence labels** · The screenshots come from the current console build on December 18, 2026. They illustrate the controls visible at capture time. The lab record describes prior runtime tests and their results. A test source link identifies a reproducible test. Capture an actual verdict in your environment when qualifying a rule.
 
 | Scenario | Pass condition | Evidence and remaining capture |
 | --- | --- | --- |
-| Role-aware access, retry, search, and returning from evidence | Reader sees read-only guidance. Operator sees authorized actions. Evidence links open exact items and the original view restores its state. Failed requests expose retry. | UI fixtures [Reader](docs/user-guide/evidence/reader-access.png), [navigation](docs/user-guide/evidence/navigation.png), [retry](docs/user-guide/evidence/request-retry.png). Evidence link tests and handoff tests. |
-| Linux register, diagnose, and sign | Collector becomes Online, reports applied policy and readiness, and delivers an independently verifiable signed receipt. | [Lab host capture](docs/user-guide/evidence/linux-host.png) and [lab incident capture](docs/user-guide/evidence/investigated-denial.png). |
-| AI discovery, PID/UID, systemd, launcher, and SDK | Each configured method enrolls the intended process or group and produces only the expected scope of activity. A PID enrollment ends with its root. | UI fixtures [guided setup](docs/user-guide/evidence/linux-setup.png), [reported Linux coverage](docs/user-guide/evidence/linux-coverage.png). Capture per-method verdicts in target lab. |
-| Kubernetes in-place, all eligible versus labeled discovery, Pod and controller selection | Unlabeled explicitly selected Pods and eligible labeled Pods show intended coverage. Pod overrides apply only to that UID. Deployments, StatefulSets, DaemonSets, Jobs, and CronJobs cover matching current/future Pods. Verify each controller kind separately. | UI fixtures [inventory](docs/user-guide/evidence/kubernetes-setup.png), [reported workload](docs/user-guide/evidence/kubernetes-coverage.png). Discovery test source and owner identity test source. Capture per-controller verdicts in target lab. |
+| Role-aware access, retry, search, and returning from evidence | Reader sees read-only guidance. Operator sees authorized actions. Evidence links open exact items and the original view restores its state. Failed requests expose retry. | Evidence link tests and handoff tests. |
+| Linux register, diagnose, and sign | Collector becomes Online, reports applied policy and readiness, and delivers an independently verifiable signed receipt. | Verify the host check-in and open the verified receipt from the incident. |
+| AI discovery, PID/UID, systemd, launcher, and SDK | Each configured method enrolls the intended process or group and produces only the expected scope of activity. A PID enrollment ends with its root. | Capture per-method verdicts in target lab. |
+| Kubernetes in-place, all eligible versus labeled discovery, Pod and controller selection | Unlabeled explicitly selected Pods and eligible labeled Pods show intended coverage. Pod overrides apply only to that UID. Deployments, StatefulSets, DaemonSets, Jobs, and CronJobs cover matching current/future Pods. Verify each controller kind separately. | Discovery test source and owner identity test source. Capture per-controller verdicts in target lab. |
 | Kubernetes Service, in-place identity, policy canary, and rollback | Service address/port changes reconcile. The same Pod switches from baseline to canary verdicts and back without restart during the policy-only test. | [Lab records](#kubernetes-policy-canary-and-rollback). Service test source. Capture Service and per-container decision screens in target lab. |
 | OCI, RuntimeClass, Kyverno, NRI, reboot readiness | Qualifying new Pods enroll before workload starts. Unprepared nodes and conflicting runtime selections behave according to the configured startup path. | Startup test source and NRI test source. Capture admission and reboot runs in the target cluster. |
-| Files and parent/child decisions | Allowed peer access works; protected read or mutation is blocked. Signed event names the attempting process, and recorded ancestry identifies the child when available. | [Live file-denial capture](docs/user-guide/evidence/investigated-denial.png), file test source, process-history test source. Capture each operation and a blocked child’s tree in target lab. |
+| Files and parent/child decisions | Allowed peer access works; protected read or mutation is blocked. Signed event names the attempting process, and recorded ancestry identifies the child when available. | file test source, process-history test source. Capture each operation and a blocked child’s tree in target lab. |
 | Execute, privilege change, and memory isolation | Compare allowed and disallowed executable, host-root transition, and supported new memory request using separate enrollments. | Receipt test source. Capture separate allowed, Monitor, and Enforce outcomes in target lab. |
 | Network egress, DNS, HTTPS, sensitivity, TLS, and accelerator controls | Confirm allowed and denied endpoints, resolver observation, host verification, sensitivity rule, redacted pattern, or device signal on supported paths. | DNS test source, sensitive movement test source, gateway test source, accelerator tracker test source. Capture exact verdicts in your lab and qualify actual accelerator hardware. |
-| Runtime findings | Reproduce the 12 controlled scenarios in section 5 and inspect their signal and evidence source. | [Lima file-finding capture](docs/user-guide/evidence/investigated-denial.png) and repeatable Linux demo. Capture each remaining finding in the target lab or adapter fixture. |
+| Runtime findings | Reproduce the 12 controlled scenarios in section 5 and inspect their signal and evidence source. | Repeatable Linux demo. Capture each remaining finding in the target lab or adapter fixture. |
 | Model provider, HTTP MCP target, Jira and Confluence rules, and argument constraints | Correct provider, model, server, tool, or action passes. An unapproved tuple or argument blocks in Enforce. | Gateway test source and tool scope test source. Capture approvals and blocks with your configured targets. |
-| One-time approvals, limits, and content protection | Unapproved call is held. Exact approved retry consumes authorization once. Limits and supported content policies produce matching gateway outcomes. | UI fixtures [held call](docs/user-guide/evidence/one-time-approval.png), [review history](docs/user-guide/evidence/approval-history.png). Limits test source and content protection test source. Capture actual limited or redacted gateway decisions in the target lab. |
+| One-time approvals, limits, and content protection | Unapproved call is held. Exact approved retry consumes authorization once. Limits and supported content policies produce matching gateway outcomes. | Limits test source and content protection test source. Capture actual limited or redacted gateway decisions in the target lab. |
 | Run timeline, drift, delegated identity, and database/RAG | Correlate available event sources, use findings-only view, compare earlier runs, and inspect declared identity changes and reported queries or retrieval. | Drift test source, delegation test source, data evidence test source. Capture completed run screenshots with the configured telemetry. |
-| Preview, validation, policies as code, canary, and rollback | Invalid draft is rejected, replay reports changed or unknown outcomes, scoped revision applies, and rollback restores the prior rules. | UI fixtures [validation](docs/user-guide/evidence/policy-validation.png), [preview](docs/user-guide/evidence/policy-impact.png), [canary](docs/user-guide/evidence/canary-review.png), [rollback](docs/user-guide/evidence/rollback-review.png). Policy-source test. |
-| Checkpoints, final proof, incident cases, and coverage export | Signed evidence verifies, case references exact revision and workload, and reports point back to the correct evidence. | UI fixtures [verified case](docs/user-guide/evidence/case-verification.png), [risk report](docs/user-guide/evidence/coverage-risk.png). Checkpoint tests and case tests. |
-| Tooling, MCP review, agent CI, and package guard | Inventory metadata is traceable, tool changes go to review, step evidence identifies its run, and package attempts report exact block reasons. | UI fixtures [tooling](docs/user-guide/evidence/tooling-details.png), [MCP review](docs/user-guide/evidence/mcp-tool-review.png), [CI evidence](docs/user-guide/evidence/ci-runs.png), [package decisions](docs/user-guide/evidence/package-guard.png). |
+| Preview, validation, policies as code, canary, and rollback | Invalid draft is rejected, replay reports changed or unknown outcomes, scoped revision applies, and rollback restores the prior rules. | Policy-source test. |
+| Checkpoints, final proof, incident cases, and coverage export | Signed evidence verifies, case references exact revision and workload, and reports point back to the correct evidence. | Checkpoint tests and case tests. |
+| Tooling, MCP review, agent CI, and package guard | Inventory metadata is traceable, tool changes go to review, step evidence identifies its run, and package attempts report exact block reasons. | Use a fixture version, signed tool listing, wrapped step and controlled package decision. |
 | Quarantine, scoped exceptions, integrations, and retention | A confirmed freeze/release affects the dedicated lab workload, exception expiry restores normal policy, exports arrive, and aged managed activity is pruned without removing policy or saved case proof. | Quarantine test source, exception test source, integration test source, retention test source. Capture the target workflow statuses. |
-| Linux and Kubernetes upgrades, pressure, and fleet scale | Compare before/after protection, verify fresh evidence after restart, inspect pressure and report loss, and confirm canary halts on failed recovery. | [Live scale console](docs/user-guide/evidence/fleet-health.png), [lab records](#lab-record), Kubernetes upgrade tests. Capture package, node-drain, reboot, and timeout evidence in your target environment. |
+| Linux and Kubernetes upgrades, pressure, and fleet scale | Compare before/after protection, verify fresh evidence after restart, inspect pressure and report loss, and confirm canary halts on failed recovery. | [lab records](#lab-record), Kubernetes upgrade tests. Capture package, node-drain, reboot, and timeout evidence in your target environment. |
 
 ### Finish a qualification run
 
@@ -446,6 +415,96 @@ Check the applied revision before each probe. Record the workload and collector 
 2. Remove disposable PID and UID enrollments, temporary assignments, exceptions, and test rules. Release an active test quarantine and verify its status.
 3. Delete disposable Kubernetes fixtures using the test namespace and restore the intended lab rollout or configuration.
 4. Confirm production assignments and collectors were outside the test scope or were restored as planned. Keep any unresolved differences and missing captures on the qualification record.
+
+## 12. Screen and button reference
+
+Use this section while the console is open. Controls appear according to the session, the selected host group, the kinds of evidence available, and the workflow's current state. An empty result, a stale result, a failed request and a denied role have different meanings. **Retry** repeats a failed request. **Refresh** requests fresh data. **Cancel** closes the editor or confirmation without applying its pending change. **Previous**, **Next**, **Newer**, and **Older** page through the current results where shown.
+
+### Sign-in, top bar, and navigation
+
+| Control | What it does |
+| --- | --- |
+| **Explore coverage**, **Security coverage**, **Sign in** | Opens the product coverage catalog, lists protections and their requirements, or returns to the sign-in form. |
+| **Console host group** | Changes the group filter for supported lists and search. **All accessible host groups** includes the groups permitted by the session. |
+| **Search** | Searches workload names, collectors, profiles, incidents, CI runs and signed receipts. Select a result to open it. The session determines what can be found. |
+| **Compact tables** | Toggles denser table spacing. |
+| **Menu**, **Skip to content**, **Sign out** | Opens navigation on narrow screens, moves keyboard focus to the main content, or ends the session. |
+| **Copy investigation link**, **Copy run link**, **Copy decision link**, **Copy evidence link**, **Back to …** | Copies an exact console destination or returns to the originating screen. Share evidence with authorized users and open it at the same console origin. |
+
+### Setup screens
+
+| Screen and controls | What the controls do |
+| --- | --- |
+| **Guided setup** · **Setup collector**, **Enrollment method**, **Refresh setup** | Select the collector and intended enrollment path. Recheck each prerequisite and the reported evidence. |
+| **Guided setup** · **Create a policy**, **View policies**, **Add Linux host**, **Register Kubernetes node**, **Open hosts** | Open the relevant step based on whether a policy and collector already exist. Kubernetes registration uses the same host workspace with Kubernetes Node selected where available. |
+| **Guided setup** · **Open enrollment**, **Assign a policy**, **View rollout**, **Check receipt delivery**, **Open signed receipt**, **Retry** | Follow the requested step, inspect applied policy, or open the evidence required to confirm it. A step can be disabled until a collector is selected or online. |
+| **Policies** · **New policy**, profile row, **Scope**, **Continue to rules** | Starts a new draft, opens an existing profile, sets name and discovery, then moves to editable controls. |
+| **Policies** · **Rules**, section tabs, **ⓘ**, **Advanced JSON** | Opens specific controls, shows field examples, or edits supported structured rules in bulk. In **Enrollment settings**, choose **Automatic discovery**, **Linux enrollment**, or **Kubernetes enrollment** for profile-level defaults. |
+| **Policy rule lists** · **Add rule** or **Add policy**, **Edit**, **Delete**, **Clear** and reset controls | Adds, changes or removes draft entries. Clear actions are scoped by section. Clearing file-denial rules preserves path classification and built-in private-key protection while File protection remains enabled. Clearing classification preserves file denials. **Reset receipt directory** returns to the collector default after publish. |
+| **Policies** · **Monitor all enabled enforcement features**, **Return to enforcement** | Changes the applicable mode selectors in the draft. Inspect the scoped edit before publishing. See [Understand Off, Monitor, and Enforce](#understand-off-monitor-and-enforce). |
+| **Policies** · **Review changes**, **Continue to impact preview**, **Preview impact**, preview verdict rows | Validates the draft, shows its diff and affected scope, runs a comparison against available recorded activity, and drills into each result. **Retry validation** repeats a failed validation request. A policy needs an earlier saved revision and relevant records for replay results. |
+| **Policies** · **Canary**, collector checkboxes, **Clear canary selection**, **Deploy canary**, **Publish revision** | Selects the collectors that receive the candidate. Publish without a canary only after reviewing the intended target scope. Confirm dialogs show the requested revision and impact before the change is submitted. |
+| **Policies** · **Promote to all collectors**, **Roll back**, revision history, **Compare revisions**, **Compare with previous**, **View latest revision**, **Edit latest revision**, revision downloads | Promotes a verified candidate, restores prior settings in a new revision, or opens previous immutable revisions and their exports. Use Compare to see changed settings. |
+| **Policy as code** · source settings, staged candidate, **Review changes**, publish or reject candidate | Identifies an approved policy source, examines the proposed change and its provenance, and accepts or rejects the candidate. Git-managed profiles have a separate review path. |
+| **Hosts** · **Add Linux Host**, **Collector platform**, **Register host**, **Close registration** | Opens registration for a Linux host or Kubernetes node as supported, creates the selected scoped registration, or closes the form. |
+| **Hosts** · **Download collector credential**, **View credential JSON** | Provides credentials for this collector. Handle credential material privately. |
+| **Hosts** · **Rename**, **Save name**, **Receipt key**, **Save receipt key**, **Receipt delivery**, **Revoke collector credential** | Updates the display name or trusted signing-key binding, controls upload to the console, or revokes the collector's credential. Read the confirmation and check the intended collector before revoking. |
+| **Hosts** · **Linux fleet readiness**, **Host diagnostics**, **Applied workload profiles**, **Kubernetes Service destinations**, **View rollout**, **View evidence** | Shows collector-reported readiness, profile modes and cohort, resolved Service addresses, or goes to the matching rollout and signed evidence. |
+| **Enroll & Assign** · **Enroll a workload**, **Assign a policy**, **Assign a different policy**, **Enrollment settings** | Chooses between enrollment and policy binding. Opens settings for the collector's default profile. |
+| **Enroll & Assign** · **AI workload**, **Configure AI discovery**, **Manual workload**, **By PID**, **By UID**, **systemd service**, **Kubernetes workload** | Selects the workload type. AI discovery comes from the applied default profile. PID enrollment targets a process tree. UID enrollment covers the configured user. The managed views use service or Kubernetes identity. |
+| **Manual enrollment** · **Preview**, **Monitor processes**, **Recent history**, **Remove** or **Revoke** | Validates the requested PID scope, submits the enrollment, or removes a selected existing entry. Recent history distinguishes completed and failed requests. Protection follows the applied policy modes. |
+| **Manual UID** · **Reload UID list**, **Save UID list** | Reloads collector-specific UIDs or submits the updated list for the selected collector. |
+| **Kubernetes workload inventory** · **Show workloads**, **Namespace labels**, **Pod labels**, **Enroll by label**, **Enroll replacement Pods**, **Copy Pod template patch** | Filters inventory, explains the label path and copies example template YAML. Filters change the displayed Pods. Publishing an assignment changes coverage. |
+| **Managed assignments** · **Configure systemd enrollment**, **Configure Kubernetes enrollment**, **Select workload**, **Review assignment**, **Review assignments**, **Publish assignments** | Opens profile enrollment settings, picks the reported identity, reviews scope and overrides, or publishes an assignment draft. Select **This Pod** to bind to one UID. Select a controller to match its verified owner chain. |
+
+### Monitor screens
+
+| Screen and controls | What the controls do |
+| --- | --- |
+| **Operations Overview** · **Refresh**, **Open approval**, **Open case**, **Open incident**, **Open collector**, **Open rollout** | Refreshes the fleet attention list or goes directly to an approval, case, risk, stale collector, or failed rollout. Approvals require an eligible session. |
+| **Fleet Health** · **Find collector**, platform and group filters, collector row, **Collector diagnostics**, **Deployment**, **Open node inventory**, page controls | Narrows the list, expands one collector's health and workloads, or opens its detailed evidence and rollout. Read check-in freshness with coverage. |
+| **Workloads** · **Refresh**, **Compare workloads**, **Enroll workload**, **Enrollment settings**, inventory filters | Updates workload inventory, opens comparison, starts enrollment or configures its default settings. Select **Discovered agents**, **Coverage**, **Manual enrollments**, **Managed systemd services**, **Kubernetes Pods**, or **Quarantines**. |
+| **Workload details** · **Overview**, **Runs**, **Access**, **Coverage**, **Host**, policy revision | Switches between summary, timelines, observed access and per-feature modes. Host and policy links open the matching report or revision. |
+| **Workload details** · **Manage policy**, **Assign policy**, **Edit rules**, **View changes**, **Review changes**, **Publish revision** | Opens the assignment or eligible rule editor, inspects the diff and submits the revision to the chosen scope. Shared profiles can affect several workloads. Check scope before publication. |
+| **Workload details** · **Quarantine workload**, **Release quarantine**, quarantine history | Requests a scoped freeze or release for an eligible workload. Verify the collector confirmed the requested state. |
+| **Workload details** · **Scoped exceptions**, request, approve or reject, revoke | Opens narrowly scoped exception requests. Select the applicable authorization path and check the collector applied it. |
+| **Coverage & risk** · **All results**, **Unassigned risks**, **Stale collectors**, **Awaiting verification** | Filters the report by issue type. Review the owner, collector or workload, recommended action, and evidence in each row. |
+| **Coverage & risk** · **Export JSON**, **Save view**, **Open collector**, **Open evidence**, **Open incident**, **Signed receipt** | Downloads the report snapshot, saves its filters in the browser, or opens the exact collector or evidence. |
+
+### Investigate screens
+
+| Screen and controls | What the controls do |
+| --- | --- |
+| **Incidents** · **Live denials**, **Monitor impact**, **Signed receipts** | Switches to recent decisions, live would-deny aggregates, or trusted signed evidence. |
+| **Incident triage** · search and outcome filters, **New since rollout**, **Investigate** | Narrows the current incident queue and opens a group. Blocked, would-deny and categorical findings are distinct outcomes. |
+| **Investigation** · **Process tree**, **Signed receipt**, **Copy incident link**, **Incident details** | Opens recorded ancestry, original signed evidence, a shareable link or expanded incident context. |
+| **Investigation timeline** · source filter, time window, **Refresh traces**, decision row, **Open event** | Selects evidence type or time range, reloads linked spans, opens Decision Inspector, or jumps to the exact signed event. |
+| **Decision Inspector** · **Close Decision Inspector**, share control, receipt link | Closes the panel without leaving the timeline, shares the exact decision, or opens the signed receipt when present. |
+| **Incident case** · **Create case**, **Save case**, **Reload case**, export, **Close incident case** | Records a case or edits its owner, status and remediation. Export saves the evidence report. Reload helps when a concurrent update changed the case. |
+| **Incident case** · **Awaiting verification**, **Verify deployment**, **Reopen case** | Stores a target policy revision, verifies a later signed receipt for the same workload, or reopens a verified case if more work is needed. |
+| **Signed receipts** · **Import receipt**, receipt list, timeline filters, **Download**, **Download verified head** | Imports a signed artifact using configured trust, opens a verified timeline, or downloads the receipt or checkpoint-chain reference. |
+| **Receipt suggestions** · **Needs review**, **Observed activity**, **Same workload**, **Draft network rule**, download draft | Switches between would-deny and observed items, correlates available recordings, or creates a reviewable suggestion. Publish a rule separately after reviewing scope. |
+| **Agent Runs** · run row, event filters, **Only show findings**, decisions, **Behavior drift**, **Delegated identity**, **Sensitive data movement** | Opens a run, filters the timeline, inspects the exact decision, or opens the evidence views for baseline differences, delegation and sensitive labels. Database and retrieval events appear when reported. |
+| **CI Runs** · **Search**, grouped rows, **Load older receipts**, **Open step receipt** | Finds repository or workflow context, expands run attempts, jobs and steps, and opens their signed evidence. |
+| **Compare** · **Workloads**, **Policy revisions**, left/right selectors, **Open workload**, **Load revision** | Compares two reported workloads or two saved revisions. Opens the original workload or loads the selected revision for comparison. |
+| **Saved views** · named view and **Remove …** | Restores a saved report filter or removes that browser-local view. |
+
+### Manage and Settings screens
+
+| Screen and controls | What the controls do |
+| --- | --- |
+| **Action Approvals** · **Pending**, **History**, **Refresh**, **Review arguments**, **Close details** | Changes the queue, reloads it, and opens or closes the selected request and its argument values. |
+| **Action Approvals** · **Approve once**, **Reject**, confirmation controls | Submits a single exact-request decision. Confirm requester, resource, arguments and expiry. The requesting workload follows the supported retry contract. |
+| **Deployments** · filter, **Clear filters**, **Save view**, summary counts | Narrows the reported rollouts and saves a browser view. Summary counts reflect the reported page and filters. |
+| **Deployments** · applied revision link, **View changes and current coverage**, **Collector health**, **Workload assignments** | Opens the exact applied revision, shows coverage deltas and readiness, or narrows to workload assignments. Desired and applied can differ. |
+| **Agent Tooling** · **Inventory**, **MCP tool changes**, filters, **Register tooling**, **Register version**, **View details** | Selects inventory or comparison, filters by collector/type/status, creates an inventory version, or opens its details. |
+| **Agent Tooling** · **Change owner**, **Review approval**, **Compare definition**, **Changed fields only**, **Review latest definition**, **Approve definition**, **Reject definition**, **Signed receipt** | Updates inventory metadata, reviews exact fingerprints, filters the diff, reloads a concurrent change, or records the review. The runtime policy is controlled separately in the gateway. |
+| **Package Guard** · package search and outcome, **Search**, **Inspect**, **Hide details** | Finds a version or advisory and exposes the applied minimum age, release timestamp, advisory, outcome, and reason. |
+| **Settings** · **Open enrollment and discovery**, **Open fleet administration**, **Open audit trail**, **Open integrations**, **Open security coverage** | Opens the corresponding profile defaults, access administration, change log, delivery settings or product coverage screen. |
+| **Fleet administration** · **Create group**, **Rename**, **Save name**, **Save membership** | Creates or renames a host group and updates the group for a collector. Membership changes which scoped users can access its evidence. |
+| **Fleet administration** · **Create user**, **Hide token**, enable or disable user, **Save role** | Creates a named credential, hides its one-time displayed value, changes access, or updates a user's role on one group. |
+| **Audit trail** · **Refresh**, **Newer**, **Older** | Reloads logged changes or pages through them. Inspect actor, target, time, group and applicable revision. |
+| **Integrations** · **Pause**, **Resume**, **Configure investigation links**, **Save links**, **Download OCSF verification key** | Stops or resumes export to the selected destination, saves dashboard or SIEM links, or downloads the public key for validating signed OCSF exports. |
 
 ## Lab record
 
