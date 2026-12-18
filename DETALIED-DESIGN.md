@@ -663,6 +663,16 @@ Kernel pressure shedding, failed kernel reservations, Go intake drops, and recor
 
 The reader marks a successful ring flush with a generation and the count of admitted frames at that boundary. The processor drains those frames before finalizing a receipt for the requested boundary. This preserves causal ordering for event correlation and avoids treating movement from the ring into Go as completed recording. An interrupted drain can leave incomplete evidence. [Kernel capture](bpf/events.bpf.h) · [Reader and queue](internal/daemon/audit_stream_linux.go) · [Recorder](internal/receipt/recorder.go)
 
+### Evidence and activity retention
+
+PostgreSQL stamps managed receipt metadata with its first acceptance time. The hourly worker deletes seven-day-old original bytes in batches and records the SHA-256 fingerprint in the same transaction. Receipt summaries and checkpoint verification anchors remain indexed. Expired original evidence returns HTTP 410 after fleet authorization. On upgrade, existing receipt bodies start a seven-day window from the schema migration.
+
+Managed incident contributions age out by the last activity they summarize. Cleanup shares recording and group locks with ingestion, subtracts expired contributions, and updates the remaining first and last seen timestamps. Empty groups and their export queue entries age out unless a case references the group. A case retains its history and the latest receipt summary reference for identity matching even when its retained incident count reaches zero. Old managed incidents that arrive after the window are excluded from incident indexing. Cumulative snapshots can carry historical evidence in signed receipt bodies until those bodies expire.
+
+Case proof verification locks the body through its audited write. The worker checks case-history proof references after locking its batch, protecting current and historical verification evidence. Unattributed manual imports, collector-local receipts, policy revisions, deployment or enrollment configuration, users and roles, review state, and administrative audit records are outside this worker's deletion rules.
+
+The same worker bounds the existing seven-day trace and package event cleanup, removes expired live and Monitor snapshots and dashboard sessions, and expires completed or failed PID enrollment history after seven days. Active enrollments and pending requests remain governed by their own lifecycle. [Receipt cleanup](controlplane/internal/server/receipt_retention.go) · [Incident cleanup](controlplane/internal/server/incident_retention.go) · [Worker schedules](controlplane/internal/server/evidence_retention.go)
+
 ### Import and investigate
 
 On startup, the API loads an allowlist of Ed25519 public keys into a Go map. A claimed signer in the receipt selects a candidate from that map. The signature and timeline still have to verify. The API verifies before importing and re-verifies original bytes when it serves a receipt detail or download. It derives the console timeline without exposing original application evidence bodies or file paths there. The authorized original download can contain those fields, so its access and storage need the same care as the original collector files. [Console verification](internal/receipt/console.go) · [HTTP import and verified reads](controlplane/internal/server/receipts.go)

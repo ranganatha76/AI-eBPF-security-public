@@ -1322,6 +1322,18 @@ On December 18, 2026, a synthetic A/B benchmark saturated three vCPUs on an ARM6
 
 For the same fixed batch, median guest CPU time was **1.91 s detached**, **3.47 s attached and unenrolled (+82%)**, and **7.45 s attached and enrolled (+290%)**. The enrolled trials reported audit losses under load. Production inference latency and CPU overhead remain unmeasured. [Full results and qualification procedure](docs/runtime-overhead.md#december-18-2026-linux-ab-results)
 
+### Evidence and activity retention
+
+| Data | Central retention |
+| --- | --- |
+| Signed receipt bodies from managed collectors | Seven days from first acceptance. Receipt summaries and hashes remain available for search and retry verification. |
+| Managed incident details | Seven days of activity. The worker removes old contributions and empty recordings, updates group totals, and removes aged-out groups without a case. A case remains accessible with its retained activity count, which can reach zero. |
+| Trace spans and package decisions | Seven days. |
+| Completed or failed PID enrollment history | The background worker removes history older than seven days. The collector exchange can clear its history sooner. |
+| Monitor and live denial snapshots | Their existing 15-minute windows. Expired dashboard sessions are also removed. |
+
+Receipts used to verify a case remain available, including proof from earlier case revisions. Case notes and history, policies, users, roles, assignments, and audit records are outside scheduled evidence cleanup. Unattributed manual imports and collector-local files have separate lifecycles. Existing receipt bodies start their seven-day window at database upgrade. The existing checkpoint limit can rotate older checkpoints sooner. [Retention design](DETALIED-DESIGN.md#evidence-and-activity-retention)
+
 ### Import signed receipts
 
 Copy each collector’s trusted `signing.pub` into the console trust directory under a distinct `.pub` name. Keep `signing.key` on its collector. The API reloads the trust directory on restart. Keep old public keys during rotation if reviewers still need to verify their receipts.
