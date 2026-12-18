@@ -1278,6 +1278,8 @@ The React console, Go control-plane API, and PostgreSQL run as separate services
 
 Use global search with **Ctrl+K** or **⌘K**. Incident, run, decision, and receipt links open in the same console and require access to the underlying evidence.
 
+For an OCI-hosted sign-in pilot, see the [standalone login broker setup](deploy/login-broker/README.md) and [customer registration and verification](deploy/login-broker/README.md#register-a-customer).
+
 ### Configure the console ports
 
 The UI defaults to `http://127.0.0.1:5173` on the console host. When a port is busy, copy the [configuration template](.env.example) to `.env` at the repository root if you haven't created it yet. Edit the port and restart the affected service.
