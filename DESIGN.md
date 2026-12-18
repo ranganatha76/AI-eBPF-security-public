@@ -81,11 +81,11 @@ flowchart TD
 
 | BPF map | Type and capacity | Contents |
 | --- | --- | --- |
-| `managed_cgroups` | `BPF_MAP_TYPE_HASH`, 1,024 entries | Cgroup ID → enrollment policy in managed mode |
-| `tracked_pids` | `BPF_MAP_TYPE_HASH`, 10,240 entries | Host thread group ID (`TGID`) → enrollment policy in standalone mode |
+| `managed_cgroups` | `BPF_MAP_TYPE_HASH`, initially 1,024 entries | Cgroup ID → enrollment policy in managed mode |
+| `tracked_pids` | `BPF_MAP_TYPE_HASH`, initially 10,240 entries with bounded live growth | Host thread group ID (`TGID`) → enrollment policy in standalone mode |
 | `monitored_uids` | One active hash snapshot with up to 1,024 entries | Host UID → automatic enrollment policy |
-| `inherited_uid_pids` | `BPF_MAP_TYPE_HASH`, 10,240 entries | Child TGID → original UID and membership identity |
-| `allowed_egress` | `BPF_MAP_TYPE_HASH`, 4,096 entries | `{policy_id, address family, 16-byte address}` → `1` |
+| `inherited_uid_pids` | `BPF_MAP_TYPE_HASH`, initially 10,240 entries with bounded live growth | Child TGID → original UID and membership identity |
+| `allowed_egress` | `BPF_MAP_TYPE_LPM_TRIE`, initially 4,096 entries | Prefix length, shared address-set ID, address family, and 16-byte IP address → `1` |
 | `allowed_services` | `BPF_MAP_TYPE_HASH`, 10,240 entries | Policy ID → up to 16 approved TCP or UDP port entries |
 | `recordings` | `BPF_MAP_TYPE_HASH`, 10,240 entries | Policy ID → root PID, root exit time, and separate event drop and PID tracking failure counters |
 | `events` | `BPF_MAP_TYPE_RINGBUF`, 4 MiB | Fixed-size process events, file observations, dual-stack connection decisions, and TLS samples |
@@ -244,7 +244,7 @@ A **socket** is a kernel object a program uses to communicate. `connect()` asks 
                      │                                           │
                      ▼                                           ▼
 ┌─ LINUX KERNEL · POLICY MAP AND CONNECT HOOK ───────────────────────────────────────┐
-│ Enrollment writes allowed_egress[{42, 192.0.2.10}] = 1 before tracking starts.     │
+│ Enrollment writes allowed_egress[{set_id, 192.0.2.10}] = 1 before tracking starts.     │
 │                                                                                    │
 │ 4. security_socket_connect() calls the BPF LSM hook lsm/socket_connect.            │
 │    • The caller's managed cgroup or standalone TGID selects policy ID 42.                     │
@@ -262,7 +262,7 @@ A **socket** is a kernel object a program uses to communicate. `connect()` asks 
 
 The addresses are illustrative. Each registration accepts up to 16 hostnames or IP literals and 64 distinct IPv4 or IPv6 addresses. An unresolved hostname fails the registration. [Hostname resolver](internal/policy/resolve.go)
 
-1. **Save the approved addresses.** The daemon uses the host's name resolver through `LookupNetIP(..., "ip", host)` and removes duplicate answers. It writes a family-tagged address key to `allowed_egress` before marking the agent as tracked. Go and the kernel program store address bytes in network byte order, the standard ordering used for network addresses. Policy ID `42` identifies this registration. Session label `777` is the value the reader sees in alerts, and two registrations can share that label while keeping separate allowlists. [Hostname resolver](internal/policy/resolve.go), [Allowlist installation](internal/kernel/policy_linux.go), [Registration server](internal/registration/server_linux.go)
+1. **Save the approved addresses.** The daemon uses the host's name resolver through `LookupNetIP(..., "ip", host)` and removes duplicate answers. It writes family-tagged address keys to `allowed_egress` and publishes the enrollment’s reference before marking the agent as tracked. Go and the kernel program store address bytes in network byte order, the standard ordering used for network addresses. Policy ID `42` identifies this registration. Session label `777` is the value the reader sees in alerts, and two registrations can share that label while keeping independent references and service restrictions. [Hostname resolver](internal/policy/resolve.go), [Allowlist installation](internal/kernel/policy_linux.go), [Registration server](internal/registration/server_linux.go)
 2. **Compare the requested address.** During `connect()`, `lsm/socket_connect` selects policy by cgroup, PID, or host UID. It preserves any earlier BPF LSM denial and checks valid `AF_INET` and `AF_INET6` addresses when Network egress is enabled. A request to `192.0.2.10` with a matching entry can continue to normal connection setup. An unlisted non-loopback address is denied. IPv4 and IPv6 loopback addresses pass the address check. Service rules can restrict TCP and UDP ports, including loopback. [Socket-connect hook](bpf/guardrail.bpf.c)
 3. **Stop a denied connection before the handshake.** A TCP connection starts with a handshake, a short exchange of setup packets. The first packet is a **SYN**. Linux calls `security_socket_connect()` before it calls the TCP code that starts this exchange. When the guardrail returns `-EPERM`, the tool sees `Operation not permitted` and that attempt sends no SYN. The guardrail attempts to queue `[EGRESS BLOCKED]` for logging. Earlier operations, such as a separate DNS lookup, can already have happened. [Linux connect implementation, v6.12](https://github.com/torvalds/linux/blob/v6.12/net/socket.c#L1935-L1969), [Linux IPv4 TCP connect, v6.12](https://github.com/torvalds/linux/blob/v6.12/net/ipv4/tcp_ipv4.c#L277-L324)
 
@@ -701,7 +701,7 @@ Compiled eBPF object → BPF_PROG_LOAD → Kernel verifier
 ```
 
 1. **Verify before attachment.** The Linux verifier tracks reachable program states, validates pointer and memory accesses, rejects reads of uninitialized registers, and checks that loops are bounded. A rejected `BPF_PROG_LOAD` prevents the program from attaching. The kernel can JIT-compile accepted programs where supported. Verifier acceptance establishes bytecode safety properties, while hooks and helpers still add execution cost that must be measured. [Linux eBPF verifier](https://docs.kernel.org/bpf/verifier.html)
-2. **Bound kernel policy and event storage.** The policy hash maps have fixed entry limits and the shared `BPF_MAP_TYPE_RINGBUF` has 4 MiB of data capacity. The hooks reserve records inside that buffer. If a reservation fails, the hook skips the record without waiting for the Go reader to drain it. Both denial hooks still return `-EPERM`. [Guardrail maps and hooks](bpf/guardrail.bpf.c), [Linux BPF ring buffer](https://docs.kernel.org/bpf/ringbuf.html)
+2. **Bound kernel policy and event storage.** Policy maps use bounded entry counts, and the shared `BPF_MAP_TYPE_RINGBUF` has 4 MiB of data capacity. The hooks reserve records inside that buffer. If a reservation fails, the hook skips the record without waiting for the Go reader to drain it. Both denial hooks still return `-EPERM`. [Guardrail maps and hooks](bpf/guardrail.bpf.c), [Linux BPF ring buffer](https://docs.kernel.org/bpf/ringbuf.html)
 3. **Surface overload while the session is live.** The daemon samples separate ring drop and process tracking counters every five seconds. In standalone mode, a PID insertion failure triggers a quarantine attempt. Managed workloads use cgroup policy and do not insert child PID policy entries. [Counters and fork path](bpf/events.bpf.h), [Reporter](internal/daemon/run_linux.go)
 
 **Coverage boundary.** Verifier acceptance does not measure hook latency or eliminate lost telemetry under load. Standalone PID tracking can lose coverage on insertion failure. Managed workloads select policy by cgroup, which avoids per-child policy inserts.
@@ -817,6 +817,22 @@ For a tracked process or descendant, the exec hook selects its active workload p
 The control plane accepts CI submissions for configured profile names. The CI credential is separate from the operator credential and grants staging access. An operator reviews the compiled configuration and Git provenance, then uses the regular canary, promotion, and rollback controls. After publication, the profile uses the same revision delivery and collector acknowledgment protocol as console-authored profiles.
 
 Named imports apply shared allows to specified existing enrollment selectors and compile protected paths and destination denies into the profile. The control plane refreshes external deny lists over HTTPS, retains a last valid snapshot, and re-evaluates the staged candidate against that snapshot. Publication verifies the candidate fingerprint again under the same profile lock as other rollout operations. Published revisions keep the Git commit, list digests, and sources of explicit denies.
+
+### Collector map capacity
+
+The root collector budgets map growth from available host and cgroup memory. At about 75% occupancy, the collector can copy the current cgroup or address map into a larger inner map. It publishes the replacement through a single map-in-map slot after copying succeeds. The pinned continuity membership refers to the stable outer map, so a replacement collector can enumerate enrolled cgroups after growth. The loader also reads pins from versions that used a direct membership map. In split mode, the root loader accepts requests for cgroup, egress, and tracked PID growth over its private worker socket. It selects the map and size from the available memory budget, sends one candidate descriptor, and waits for the worker to validate it. The worker holds its policy writer lock until the loader confirms publication. The root loader retains the map-in-map slots.
+
+The base allowlist shares identical normalized IPv4 and IPv6 prefix sets. Each policy ID references its set independently. The collector revokes that reference when the policy retires and deletes the prefix entries after the final reference is removed. Ports, live profile overrides, and scoped exceptions keep their policy identity and lookup paths.
+
+Tracked and inherited PID tables start at 10,240 entries each and allocate entries on demand. Growth makes the previous table readable in a retired slot before switching the write slot to an empty, larger table. No live PID entries are copied. The kernel checks the active and retired tables for enrollment and clears membership on final process exit. Publishing the new write slot waits for non-sleepable BPF programs using its predecessor. The collector can reclaim or reuse retired slots when their tables are empty. The host memory budget and the number of generations bound growth. Fleet Health shows per-map occupancy, historical peak use, and error counts. PID occupancy and peak use are sampled.
+
+### Failure behavior for enforcement and policy delivery
+
+An explicit enrollment publishes its PID or cgroup identity after staging policy data. If `allowed_egress`, `tracked_pids`, or `managed_cgroups` cannot accept a required entry, installation returns an error and attempts to clean up the staged policy. A required DNS lookup failure also aborts enrollment. The launcher and OCI hook require the acknowledgment before startup. PID lineage insertion during a fork has a different consequence. The kernel attempts quarantine and reports a tracking failure when recording is available. The tracepoint cannot veto the fork, and a child without another matching policy can lose Guardrail coverage. Managed workloads use their enrolled cgroup identity. [Map installation](internal/kernel/policy_linux.go) · [Kernel lookup and fork handling](bpf/guardrail.bpf.c) · [Hostname resolution](internal/policy/resolve.go)
+
+In split mode the root loader owns the BPF links. A hung worker does not detach them, so installed controls continue to evaluate covered operations while the links are attached. New launcher and OCI enrollment attempts fail if the registration socket does not return a protection acknowledgment before the deadline. Userspace reaping, reporting, and receipt processing can stall. Worker exit or a closed control connection takes the loader's detach path. [Split-mode supervisor](internal/daemon/supervisor_linux.go) · [Launcher timeouts](internal/registration/launch_linux.go)
+
+A console-managed collector fetches its startup policy before attaching new hooks. After startup, a control-plane partition leaves the last applied revision in use and delays updates and revocations. The revision has no wall-clock TTL. An explicit enrollment's resolved IP addresses have no per-address DNS TTL in BPF. Temporary scoped exceptions carry a kernel deadline. Once that deadline is reached, the exception stops matching and the underlying policy decides the operation. Consult the [detailed failure table](DETALIED-DESIGN.md#limits-and-what-a-failure-means) for the cold-start and pinned-continuity distinction. [Startup configuration](internal/daemon/deployment_linux.go) · [Revision polling](internal/deployment/poll.go) · [Exception deadline](bpf/exceptions.bpf.h)
 
 ### Live rollout and feature switches
 

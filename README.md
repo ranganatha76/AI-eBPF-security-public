@@ -1231,7 +1231,23 @@ The verifier prints the linked kernel denial, its supporting application report,
 - For **explicit enrollment**, start the launcher or SDK before spawning children, or use the configured Kubernetes OCI hook. Surviving descendants retain file enforcement and lose allowlisted egress after the root's registration is reaped. DNS results are snapshotted at enrollment.
 - Network egress checks new IPv4 and IPv6 `connect()` calls against the resolved address allowlist; loopback is allowed. Tagged-session sends are rechecked at send time, including IPv6 and explicit datagram destinations. Managed mode checks covered IP sends for unlabeled sessions too, including explicit datagrams and existing sockets. Hostname ambiguity on shared IPs still requires an egress gateway for hostname-level authorization.
 - File protection covers standard OpenSSH host private keys, the Debian/Ubuntu snakeoil TLS private key when present, and the collector’s receipt signing key. It also enforces explicit file and directory deny rules on covered opens, I/O, and mappings. Public certificates and ordinary `.env` files follow regular Linux permissions unless explicitly protected. The TLS audit examines the first 512 bytes of each OpenSSL `SSL_write` or `SSL_write_ex` independently. Alerts are observational and omit raw request data.
-- Protection lasts while enforcement hooks are attached, including pinned hooks in systemd enforcement continuity mode. The PID map, allowlist, quarantine map, and event buffer have fixed capacities. Per-enrollment event drops and process-tracking failures are counted. Standalone mode uses PID lineage and may lose coverage after a failed child insertion. Managed mode applies the policy directly to the enrolled cgroup.
+- Protection lasts while enforcement hooks are attached, including pinned hooks in systemd enforcement continuity mode. The collector bounds PID tracking, managed cgroups, and egress memory per host. Per-enrollment event drops and process-tracking failures are counted. Standalone mode uses PID lineage and may lose coverage after a failed child insertion. Managed mode applies the policy directly to the enrolled cgroup.
+
+### Enforcement during capacity and connectivity failures
+
+Open **Fleet Health**, expand a collector row, and select **BPF map capacity** to see entries in use, the peak, and insertion and cleanup failures. Process occupancy and peaks are sampled at check-in. A stale collector shows its last report.
+
+Collectors can grow their managed cgroup, enrollment egress, and process maps while existing workloads continue. Identical normalized address sets share entries, with separate enrollment references and service rules. New PID enrollments go to a larger hash table during growth. The kernel continues to find existing processes in their original tables until they exit. In split mode, the root loader allocates and publishes replacements on behalf of the unprivileged worker. See the [collector capacity design](DESIGN.md#collector-map-capacity).
+
+| Condition | What an operator should expect |
+| --- | --- |
+| BPF map fills during enrollment | A new cgroup, PID, or address entry that cannot be installed causes enrollment to fail. The collector attempts to remove the entries staged for that enrollment. The SDK-free launcher and OCI hook fail before starting the workload. An existing process that requests enrollment can continue running, and Guardrail does not report that failed enrollment as protected. |
+| A child PID cannot inherit its parent's entry | The fork still proceeds. Guardrail attempts quarantine and can report a tracking failure. A child without a matching cgroup, PID, or UID policy can run outside Guardrail coverage. |
+| A required hostname does not resolve | The new enrollment fails. An already applied explicit enrollment uses its installed IP addresses, subject to configured policy updates and enrollment cleanup. DNS record TTLs do not expire those addresses in the BPF map. |
+| The split-mode policy worker stops responding | Existing covered kernel operations continue under the installed policy while the loader holds the hooks. New launcher and OCI enrollment requests time out and stop startup. User-space event capture and responses can stall. |
+| The control plane is unreachable | A running collector retains its applied policy. A console-managed collector needs a successful startup fetch before installing a new policy. Base policy revisions have no time-based expiry. Temporary scoped exceptions expire in the kernel and normal policy evaluation resumes even during a partition. |
+
+See the [detailed failure behavior](DETALIED-DESIGN.md#limits-and-what-a-failure-means) for map limits, cleanup, and the distinction between a hung worker and detached hooks.
 
 ## Enterprise deployment assets
 
