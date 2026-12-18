@@ -1239,6 +1239,9 @@ Open **Fleet Health**, expand a collector row, and select **BPF map capacity** t
 
 Collectors can grow their managed cgroup, enrollment egress, and process maps while existing workloads continue. Identical normalized address sets share entries, with separate enrollment references and service rules. New PID enrollments go to a larger hash table during growth. The kernel continues to find existing processes in their original tables until they exit. In split mode, the root loader allocates and publishes replacements on behalf of the unprivileged worker. See the [collector capacity design](DESIGN.md#collector-map-capacity).
 
+Expand **Audit ring** on the collector row to review sampled backlog, the largest backlog observed by the reader, Go queue usage, and losses by event type. The collector sizes its ring from 4 to 32 MiB at startup using host and cgroup memory headroom. Under load, the kernel limits routine traffic by policy and preserves ring space for denials and other critical evidence. The Go intake queue and receipt recorder reserve space for critical events as well. A pressure-related observation loss appears in the corresponding receipt when recording is active. The collector continues enforcing covered kernel decisions under capture pressure.
+
+
 | Condition | What an operator should expect |
 | --- | --- |
 | BPF map fills during enrollment | A new cgroup, PID, or address entry that cannot be installed causes enrollment to fail. The collector attempts to remove the entries staged for that enrollment. The SDK-free launcher and OCI hook fail before starting the workload. An existing process that requests enrollment can continue running, and Guardrail does not report that failed enrollment as protected. |

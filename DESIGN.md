@@ -88,7 +88,7 @@ flowchart TD
 | `allowed_egress` | `BPF_MAP_TYPE_LPM_TRIE`, initially 4,096 entries | Prefix length, shared address-set ID, address family, and 16-byte IP address → `1` |
 | `allowed_services` | `BPF_MAP_TYPE_HASH`, 10,240 entries | Policy ID → up to 16 approved TCP or UDP port entries |
 | `recordings` | `BPF_MAP_TYPE_HASH`, 10,240 entries | Policy ID → root PID, root exit time, and separate event drop and PID tracking failure counters |
-| `events` | `BPF_MAP_TYPE_RINGBUF`, 4 MiB | Fixed-size process events, file observations, dual-stack connection decisions, and TLS samples |
+| `events` | `BPF_MAP_TYPE_RINGBUF`, 4–32 MiB at startup | Fixed-size process events, file observations, dual-stack connection decisions, and TLS samples |
 
 `session_id` is the client-chosen label shown in logs. `policy_id` is the daemon-assigned identifier used for enforcement and recording. Separate registrations can share a session label and still have independent allowlists and receipts. [BPF map definitions](bpf/guardrail.bpf.c), [Event and recording maps](bpf/events.bpf.h), [Policy ID allocation](internal/registration/server_linux.go)
 
@@ -695,13 +695,13 @@ Compiled eBPF object → BPF_PROG_LOAD → Kernel verifier
     └─ Accepted → attach hooks
          │
          ▼
-       LSM denies an operation and tries to reserve a record in the 4 MiB ring
+       LSM denies an operation and tries to reserve a record in the collector audit ring
          ├─ Reservation succeeds → publish event and return -EPERM
          └─ Reservation fails    → skip telemetry and return -EPERM
 ```
 
 1. **Verify before attachment.** The Linux verifier tracks reachable program states, validates pointer and memory accesses, rejects reads of uninitialized registers, and checks that loops are bounded. A rejected `BPF_PROG_LOAD` prevents the program from attaching. The kernel can JIT-compile accepted programs where supported. Verifier acceptance establishes bytecode safety properties, while hooks and helpers still add execution cost that must be measured. [Linux eBPF verifier](https://docs.kernel.org/bpf/verifier.html)
-2. **Bound kernel policy and event storage.** Policy maps use bounded entry counts, and the shared `BPF_MAP_TYPE_RINGBUF` has 4 MiB of data capacity. The hooks reserve records inside that buffer. If a reservation fails, the hook skips the record without waiting for the Go reader to drain it. Both denial hooks still return `-EPERM`. [Guardrail maps and hooks](bpf/guardrail.bpf.c), [Linux BPF ring buffer](https://docs.kernel.org/bpf/ringbuf.html)
+2. **Bound kernel policy and event storage.** Policy maps use bounded entry counts, and the collector sizes its shared `BPF_MAP_TYPE_RINGBUF` from 4 to 32 MiB at startup. The hooks reserve records inside that buffer. If a reservation fails, the hook skips the record without waiting for the Go reader to drain it. Both denial hooks still return `-EPERM`. [Guardrail maps and hooks](bpf/guardrail.bpf.c), [Linux BPF ring buffer](https://docs.kernel.org/bpf/ringbuf.html)
 3. **Surface overload while the session is live.** The daemon samples separate ring drop and process tracking counters every five seconds. In standalone mode, a PID insertion failure triggers a quarantine attempt. Managed workloads use cgroup policy and do not insert child PID policy entries. [Counters and fork path](bpf/events.bpf.h), [Reporter](internal/daemon/run_linux.go)
 
 **Coverage boundary.** Verifier acceptance does not measure hook latency or eliminate lost telemetry under load. Standalone PID tracking can lose coverage on insertion failure. Managed workloads select policy by cgroup, which avoids per-child policy inserts.
@@ -825,6 +825,12 @@ The root collector budgets map growth from available host and cgroup memory. At 
 The base allowlist shares identical normalized IPv4 and IPv6 prefix sets. Each policy ID references its set independently. The collector revokes that reference when the policy retires and deletes the prefix entries after the final reference is removed. Ports, live profile overrides, and scoped exceptions keep their policy identity and lookup paths.
 
 Tracked and inherited PID tables start at 10,240 entries each and allocate entries on demand. Growth makes the previous table readable in a retired slot before switching the write slot to an empty, larger table. No live PID entries are copied. The kernel checks the active and retired tables for enrollment and clears membership on final process exit. Publishing the new write slot waits for non-sleepable BPF programs using its predecessor. The collector can reclaim or reuse retired slots when their tables are empty. The host memory budget and the number of generations bound growth. Fleet Health shows per-map occupancy, historical peak use, and error counts. PID occupancy and peak use are sampled.
+
+### Audit capture under load
+
+Routine observations stop reserving space when the audit ring reaches its routine budget, about half of capacity. Concurrent routine reservations count toward that budget. From one-quarter occupancy, the kernel also applies a per-policy routine limit. Denials, process lifecycle events, and accelerator events can use the remaining capacity. This retains the reservation order used by the DNS and accelerator correlators.
+
+A dedicated reader advances the consumer position and transfers owned records into a bounded Go queue. The queue reserves a quarter of its slots for critical events and counts excess records without blocking kernel intake. The receipt recorder also reserves part of its per-recording and collector-wide limits for critical events. Receipts retain loss counters. A drain boundary includes both ring consumption and completion of queued processing before a receipt is sealed. [Kernel admission](bpf/events.bpf.h) · [Go drain](internal/daemon/audit_stream_linux.go) · [Receipt admission](internal/receipt/recorder.go)
 
 ### Failure behavior for enforcement and policy delivery
 
