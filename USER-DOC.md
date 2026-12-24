@@ -572,7 +572,7 @@ Use this section while the console is open. Controls appear according to the ses
 | **Manual enrollment** · **Preview**, **Monitor processes**, **Recent history**, **Remove** or **Revoke** | Validates the requested PID scope, submits the enrollment, or removes a selected existing entry. Recent history distinguishes completed and failed requests. Protection follows the applied policy modes. |
 | **Manual UID** · **Reload UID list**, **Save UID list** | Reloads collector-specific UIDs or submits the updated list for the selected collector. |
 | **Kubernetes workload inventory** · **Show workloads**, **Namespace labels**, **Pod labels**, **Enroll by label**, **Enroll replacement Pods**, **Copy Pod template patch** | Filters inventory, explains the label path and copies example template YAML. Filters change the displayed Pods. Publishing an assignment changes coverage. |
-| **Managed assignments** · **Configure systemd enrollment**, **Configure Kubernetes enrollment**, **Select workload**, **Review assignment**, **Review assignments**, **Publish assignments** | Opens profile enrollment settings, picks the reported identity, reviews scope and overrides, or publishes an assignment draft. Select **This Pod** to bind to one UID. Select a controller to match its verified owner chain. |
+| **Managed assignments** · **Configure systemd enrollment**, **Configure Kubernetes enrollment**, **Select workload**, **Clear selection**, **Review assignment**, **Review pending changes**, **Publish assignments** | Opens profile enrollment settings, picks the reported identity, reviews scope and overrides, or publishes an assignment draft. Select **This Pod** to bind to one UID. Select a controller to match its verified owner chain. |
 
 ### Monitor screens
 
