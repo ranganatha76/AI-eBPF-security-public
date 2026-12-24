@@ -73,8 +73,8 @@ An item marked complete reflects the corresponding report. A connected host and 
 
 ### Set up K3s automatically
 
-1. Sign in as **Fleet administrator**. Under **Setup → Add Host**, enter the K3s server address and SSH port, then select **Check SSH reachability**. Verify the SSH fingerprint and select the server.
-2. Select **Automatically set up Kubernetes protection**. Enter the server's SSH credentials with root or sudo access, then select **Add host and set up Kubernetes**. Guardrail gets the cluster connection details over SSH and uses the Kubernetes starter policy.
+1. Sign in as **Fleet administrator**. Under **Setup → Add Host**, select **Automatically set up Kubernetes protection**, enter the K3s server address and SSH port, then select **Check SSH reachability**. Verify the SSH fingerprint and select the server.
+2. Enter the server's SSH credentials with root or sudo access, then select **Add host and set up Kubernetes**. Guardrail gets the cluster connection details over SSH and uses the Kubernetes starter policy.
 3. Review **Kubernetes rollout**. Guardrail finds eligible workers and active workload namespaces. When there are no dedicated workers, it can deploy to eligible server nodes. A **Ready** row means the collector checked in, applied policy, and reported inventory. **Needs attention** explains what blocked a node. **Enroll workloads** opens optional workload setup for a ready node.
 4. If your fleet administrator preauthorized a worker's SSH fingerprint for automatic maintenance, Guardrail can drain and reboot that worker when required. If a disruption budget blocks the drain, the status shows why the worker was skipped for reboot.
 
