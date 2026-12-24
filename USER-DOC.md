@@ -41,7 +41,7 @@ Start at the Guardrail console URL your administrator provides. Use an Operator 
 
 1. Sign in as **Operator** and open **Setup → Guided setup**. Choose a **Setup policy** and select an existing Linux host or Kubernetes node under **Setup host**, when available.
 2. Create the first policy with a narrow test scope. Start supported enforcement features in **Monitor** so you can review what would be blocked before enforcement.
-3. To connect a new target, choose **Add Linux Host** for Linux or **Add Kubernetes Cluster** for Kubernetes. Follow the [separate setup walkthroughs](#2-create-a-policy-and-connect-a-collector).
+3. To connect a new target, choose **Add Host**. The same page supports Linux installation, automatic K3s setup, and an advanced Kubernetes API connection. Follow the [setup walkthroughs](#2-create-a-policy-and-connect-a-collector).
 4. Enroll the workload, confirm the applied policy revision and reported coverage, then exercise an approved test action. Open the signed receipt to verify the first recording.
 5. Use **Continue to enrollment** when you are ready to enroll a workload. On the target's host or node row, use **View rollout** to check the applied policy and readiness.
 
@@ -63,25 +63,35 @@ An item marked complete reflects the corresponding report. A connected host and 
 
 ### Add a Linux host
 
-1. Open **Setup → Add Linux Host**. Enter a host IP or CIDR range and the SSH port. Select **Check SSH reachability**.
+1. Open **Setup → Add Host**. Enter a host IP or CIDR range and the SSH port. Select **Check SSH reachability**.
 2. Compare the displayed SSH fingerprints with a trusted source and select the verified hosts. Enter the SSH credentials, choose the default policy and optional host group, then select **Install Guardrail**. Keep **Set up signed receipt delivery** selected for supported installers if the collector should send signed evidence automatically.
 3. If a supported Ubuntu host needs boot preparation, schedule a maintenance window. Select **Reboot host** and confirm. Guardrail resumes installation after the host restarts.
 4. Wait for **Ready** in **Installation progress**. The collector has checked in and applied policy. Choose **Enroll workloads** to open optional enrollment or **View rollout** to review the reported revision.
-5. To remove a Linux collector, open **Hosts → Remove host** and choose the SSH uninstall workflow. Verify removal in **Hosts**. **Revoke registration only** revokes the credential and leaves the collector service on the host. **Preinstalled Linux collectors** opens the registration form for a collector managed outside this workflow.
+5. To remove a Linux collector, open **Hosts → Remove host** and choose the SSH uninstall workflow. Verify removal in **Hosts**. **Revoke registration only** revokes the credential and leaves the collector service on the host.
 
-![Add Linux Host showing SSH discovery](docs/user-guide/evidence/current-add-linux-host.png)
+![Completed Linux SSH installation](docs/user-guide/evidence/current-add-infrastructure-linux-ready.png)
 
-### Add a Kubernetes cluster
+### Set up K3s automatically
 
-1. As a **Fleet administrator**, open **Setup → Add Kubernetes Cluster**. Enter the Kubernetes API HTTPS URL, an authorized API token, and the cluster CA certificate for a private CA. Select **Discover nodes**.
+1. Sign in as **Fleet administrator**. Under **Setup → Add Host**, enter the K3s server address and SSH port, then select **Check SSH reachability**. Verify the SSH fingerprint and select the server.
+2. Select **Automatically set up Kubernetes protection**. Enter the server's SSH credentials with root or sudo access, then select **Add host and set up Kubernetes**. Guardrail gets the cluster connection details over SSH and uses the Kubernetes starter policy.
+3. Review **Kubernetes rollout**. Guardrail finds eligible workers and active workload namespaces. When there are no dedicated workers, it can deploy to eligible server nodes. A **Ready** row means the collector checked in, applied policy, and reported inventory. **Needs attention** explains what blocked a node. **Enroll workloads** opens optional workload setup for a ready node.
+4. If your fleet administrator preauthorized a worker's SSH fingerprint for automatic maintenance, Guardrail can drain and reboot that worker when required. If a disruption budget blocks the drain, the status shows why the worker was skipped for reboot.
+
+The customer control plane supplies the collector image for AMD64 and ARM64 nodes. Guardrail creates the pull credential during setup. Each Kubernetes node needs trusted HTTPS access to the control plane.
+
+![Automatic setup showing a ready K3s worker and a skipped control-plane node](docs/user-guide/evidence/current-automatic-k3s-rollout.png)
+
+### Connect via Kubernetes API
+
+1. For a managed cluster or API-only connection, open **Add Host → Advanced setup** as a **Fleet administrator**. The **ⓘ** button beside **Connect to the Kubernetes API** explains when to use this path and what each credential does. Enter the Kubernetes API HTTPS URL, an authorized setup token, and the cluster CA certificate for a private CA. Select **Discover nodes**.
 2. Select eligible nodes. Enter one to four existing workload namespaces and choose a default policy or use the Kubernetes starter policy, which begins with blocking disabled. Choose a host group if needed.
 3. For prepared nodes, select **Deploy collectors**. If one eligible self-managed Ubuntu/GRUB worker needs boot preparation, select **Prepare the selected Ubuntu worker if needed**. Use **Check worker SSH**, verify the fingerprint, and explicitly approve the drain and reboot. Then select **Prepare worker and deploy collector**.
 4. Read each worker's status under **Collector rollout**. A blocked drain stops the reboot. Check the reported reason, including any PodDisruptionBudget, before retrying. If recovery after a reboot cannot be verified, the console can leave the worker cordoned. Review the reason and resume from cluster setup.
 5. **Ready** means the collector is online, policy is applied, and the selected namespaces reported Pod inventory. Once maintenance succeeds, the worker resumes scheduling. Use **Enroll workloads** for the selected node or **View rollout** for its policy. **Hosts** and **Fleet Health** each let you filter by **Platform**. **Revoke registration** for a node revokes its Guardrail credential. Coordinate removal of cluster resources separately.
 
-![Add Kubernetes Cluster showing the API connection and node discovery controls](docs/user-guide/evidence/current-add-kubernetes-cluster.png)
+![The information dialog for the Kubernetes API option under Advanced setup](docs/user-guide/evidence/current-advanced-kubernetes-api-help.png)
 
-![Kubernetes collector Ready after policy application, Pod inventory reporting, and scheduling recovery](docs/user-guide/evidence/current-kubernetes-rollout-ready.png)
 
 ### Set up receipt trust and delivery
 
@@ -537,7 +547,8 @@ Use this section while the console is open. Controls appear according to the ses
 | Screen and controls | What the controls do |
 | --- | --- |
 | **Guided setup** · **Setup policy**, **Setup host**, **Enrollment method** | Select the policy, the registered Linux host or Kubernetes node, and an enrollment method available for that target. |
-| **Guided setup** · **Open policies**, **Add Linux host**, **Add Kubernetes Cluster**, **Open selected host**, **Continue to enrollment** | Opens the relevant policy, connection, or optional workload enrollment screen. |
+| **Guided setup** · **Add Linux host**, **Connect via Kubernetes API (Optional)**, **ⓘ** | Opens Linux SSH setup or optional K3s discovery. Linux help explains AI discovery, PID and UID enrollment, and systemd services. The API connection has separate help for managed or API-only clusters. |
+| **Guided setup** · **Open policies**, **Open selected host**, **Continue to enrollment** | Opens the policy list, the selected registered host or node, or optional workload enrollment. |
 | **Policies** · **New policy**, profile row, **Scope**, **Continue to rules** | Starts a new draft, opens an existing profile, sets name and discovery, then moves to editable controls. |
 | **Policies** · **Rules**, section tabs, **ⓘ**, **Advanced JSON** | Opens specific controls, shows field examples, or edits supported structured rules in bulk. In **Enrollment settings**, choose **Automatic discovery**, **Linux enrollment**, or **Kubernetes enrollment** for profile-level defaults. |
 | **Policy rule lists** · **Add rule** or **Add policy**, **Edit**, **Delete**, **Clear** and reset controls | Adds, changes or removes draft entries. Clear actions are scoped by section. Clearing file-denial rules preserves path classification and built-in private-key protection while File protection remains enabled. Clearing classification preserves file denials. **Reset receipt directory** returns to the collector default after publish. |
@@ -546,10 +557,11 @@ Use this section while the console is open. Controls appear according to the ses
 | **Policies** · **Canary**, collector checkboxes, **Clear canary selection**, **Deploy canary**, **Publish revision** | Selects the collectors that receive the candidate. Publish without a canary only after reviewing the intended target scope. Confirm dialogs show the requested revision and impact before the change is submitted. |
 | **Policies** · **Promote to all collectors**, **Roll back**, revision history, **Compare revisions**, **Compare with previous**, **View latest revision**, **Edit latest revision**, revision downloads | Promotes a verified candidate, restores prior settings in a new revision, or opens previous immutable revisions and their exports. Use Compare to see changed settings. |
 | **Policy as code** · source settings, staged candidate, **Review changes**, publish or reject candidate | Identifies an approved policy source, examines the proposed change and its provenance, and accepts or rejects the candidate. Git-managed profiles have a separate review path. |
-| **Add Linux Host** · **Check SSH reachability**, host checkboxes, fingerprint confirmation, **Install Guardrail**, **Close setup** | Finds SSH targets, lets you choose verified hosts, submits installation, or closes the setup panel. |
-| **Add Linux Host** · **Prepare supported Ubuntu boot settings if needed**, **Set up signed receipt delivery**, **Reboot host** | Stages supported boot settings when needed, requests automatic receipt binding with a supported installer, or opens the reboot confirmation. |
-| **Add Kubernetes Cluster** · **Discover nodes**, **Select eligible nodes**, **Clear selection**, **Deploy collectors** | Loads cluster nodes, chooses or clears eligible targets, and starts collector deployment for the selected nodes and namespaces. |
-| **Add Kubernetes Cluster** · **Prepare the selected Ubuntu worker if needed**, **Check worker SSH**, fingerprint and maintenance approval, **Prepare worker and deploy collector** | Verifies one eligible worker over SSH and authorizes drain and reboot only if needed, then deploys the collector. |
+| **Add Host** · **Check SSH reachability**, host checkboxes, fingerprint confirmation, **Install Guardrail**, **Close setup** | Finds SSH targets, lets you choose verified hosts, submits Linux installation, or closes the setup panel. |
+| **Add Host** · **Prepare supported Ubuntu boot settings if needed**, **Set up signed receipt delivery**, **Reboot host** | Stages supported boot settings when needed, requests automatic receipt binding with a supported Linux installer, or opens the reboot confirmation. |
+| **Add Host** · **Automatically set up Kubernetes protection**, **Add host and set up Kubernetes** | Uses the verified K3s server to discover its cluster and deploy collectors to eligible nodes. |
+| **Advanced setup** · **ⓘ**, **Discover nodes**, **Select eligible nodes**, **Clear selection**, **Deploy collectors** | Explains the API option, loads cluster nodes, chooses or clears eligible targets, and starts deployment. |
+| **Advanced setup** · **Prepare the selected Ubuntu worker if needed**, **Check worker SSH**, fingerprint and maintenance approval, **Prepare worker and deploy collector** | Verifies one eligible worker over SSH and authorizes drain and reboot only if needed, then deploys the collector. |
 | **Collector rollout** · **Review worker maintenance**, **Retry nodes needing attention**, **Enroll workloads**, **View rollout**, **Start another setup** | Opens worker preparation for eligible failed rows, retries selected failures, opens enrollment for a ready node, inspects policy rollout, or resets the setup form. |
 | **Hosts** · **Platform**, **Remove host**, **Revoke registration** | Filters Linux hosts or Kubernetes nodes. A Linux host can be uninstalled over SSH. Revocation removes the collector's access to the control plane. |
 | **Hosts** · **Download collector credential**, **View credential JSON** | Provides credentials for this collector. Handle credential material privately. |
