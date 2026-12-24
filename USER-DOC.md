@@ -2,6 +2,7 @@
 
 Guardrail gives operators a way to discover workloads, monitor their behavior, enforce supported runtime policies on Linux and Kubernetes, and review the resulting evidence. Start with the first sign-in and complete the initial console setup. Follow the walkthroughs and screen reference to operate Guardrail and verify the result of each change.
 
+- [Security coverage](#security-coverage)
 - [First sign-in and guided setup](#1-first-sign-in-and-guided-setup)
 - [Create a policy and connect a collector](#2-create-a-policy-and-connect-a-collector)
 - [Enroll Linux workloads](#3-enroll-linux-workloads)
@@ -14,6 +15,18 @@ Guardrail gives operators a way to discover workloads, monitor their behavior, e
 - [Operate the fleet](#10-operate-the-fleet)
 - [Run the acceptance scenarios](#11-run-the-acceptance-scenarios)
 - [Screen and button reference](#12-screen-and-button-reference)
+
+## Security coverage
+
+Select **Explore coverage** on the sign-in screen to see the controls Guardrail supports. Use **Coverage & risk** after sign-in to check which enrolled workloads report coverage and where evidence is missing or stale.
+
+| Control | What it covers |
+| --- | --- |
+| [Runtime policy](#5-configure-runtime-policy) | Covered operations on enrolled Linux and Kubernetes workloads, including executable launches, file access, network egress, privilege changes, process memory, and accelerator access. |
+| [Encryption Policy](#require-tls-for-a-gateway-destination) | Minimum TLS version and optional client certificate presentation from the managed gateway to a configured HTTPS destination. Direct workload connections and TLS-terminating third-party proxies require their own controls. |
+| [TLS audit](#network-tls-and-data-movement) | Optional redacted observations from supported OpenSSL writes. Use gateway TLS decisions for evidence of the negotiated TLS version. |
+| [Model and tool policy](#6-configure-model-and-tool-controls) | Supported gateway model and tool calls, MCP argument restrictions, one-time approvals, and prompt or tool-output protection where configured. |
+| [Signed evidence and investigation](#8-investigate-runs-decisions-and-signed-evidence) | Verified evidence, policy decisions, and runtime findings for each recorded workload. |
 
 ## 1. First sign-in and guided setup
 
@@ -261,6 +274,22 @@ printf 'shell PID %s, protected path %s\n' "$$" "$lab_dir/protected.txt"
 | Classified data and sensitive egress | In **Sensitive data egress**, configure classified paths, applicable extended attributes or source ranges, and trusted receivers. Have the workload read the synthetic classified data, then attempt an approved and an unapproved destination using the same enrollment. | In **Runs → Sensitive data movement**, review provided labels, source, attempted receiver, and evidence type or verdict. Separate application-reported access, kernel-observed denial, and supported delivery evidence. Sensitive data policy |
 
 For a repeatable network probe, approve loopback TCP port `18080` only for the demo UID, enable runtime findings and signed capture, and run `python3 layer8_demo.py serve` from a separate unenrolled terminal on the disposable collector. Launch `python3 layer8_demo.py run --iterations 40` from the authorized account using the documented enrollment flow. Review the approved loopback requests and the denied port in the receipt. Verify the emitted file with `python3 layer8_demo.py verify --receipt /path/to/receipt.json --public-key /trusted/path/signing.pub`. Demo setup and expected output
+
+### Require TLS for a gateway destination
+
+1. Open **Policies → Rules → Encryption Policy** and choose **Add destination rule**. Enter the exact hostname configured on the managed AI & MCP gateway, such as `ledger.internal`.
+2. Choose **Minimum TLS version** and start with **Monitor**. Select **Require an upstream client certificate** if the gateway is configured to present a client identity and the destination verifies it. The gateway always verifies the destination's server certificate.
+3. Publish to an enrolled Linux or Kubernetes workload that uses this gateway. Inspect **Incidents** and the **Decision Inspector** for the destination, negotiated TLS version and cipher suite, whether a client certificate was presented, and the applied profile revision. An unavailable handshake appears as unverified evidence. The evidence does not show how the peer configured client certificate verification.
+4. After reviewing Monitor results, change the rule to **Enforce** and apply it to a canary. The **AI & MCP Gateway** must also be in **Enforce**. With a gateway in Monitor, TLS rule violations are recorded without policy blocking. Use **Off** to pause a destination rule while keeping it in the profile.
+5. Verify that compliant requests reach the service. Use the existing **Network egress** controls where you need to restrict direct connections outside the gateway. This rule examines gateway-mediated HTTPS API traffic over HTTP/1.1. Direct workload sockets, inbound application TLS, SSH, and encryption at rest need separate coverage.
+
+For multiple destinations, open **Advanced JSON** and paste a JSON array or select **Load example** to fill in two sample Monitor rules. Replace the example hostnames, then choose **Apply JSON to draft** to replace the destination rules shown in the form. Publish the policy when ready to apply those rules to workloads.
+
+![Encryption Policy Advanced JSON with two example destination rules](docs/user-guide/evidence/current-encryption-policy-json.png)
+
+The signed decision below came from a Lima test. The gateway negotiated TLS 1.3, but the destination did not request a client certificate. Since the rule required one in Enforce mode, the gateway held the HTTP request. The simulated bank received zero requests in this case. The test used a standalone Linux collector, so the policy revision is unreported.
+
+![Decision Inspector shows a signed block because the gateway did not present a client certificate](docs/user-guide/evidence/current-encryption-policy-block.png)
 
 ### Accelerators and runtime findings
 
@@ -564,6 +593,7 @@ Use this section while the console is open. Controls appear according to the ses
 | **Policy rule lists** · **Add rule** or **Add policy**, **Edit**, **Delete**, **Clear** and reset controls | Adds, changes or removes draft entries. Clear actions are scoped by section. Clearing file-denial rules preserves path classification and built-in private-key protection while File protection remains enabled. Clearing classification preserves file denials. **Reset receipt directory** returns to the collector default after publish. |
 | **Policies** · **Monitor all enabled enforcement features**, **Return to enforcement** | Changes the applicable mode selectors in the draft. Inspect the scoped edit before publishing. See [Understand Off, Monitor, and Enforce](#understand-off-monitor-and-enforce). |
 | **Policies** · **Review changes**, **Continue to impact preview**, **Preview impact**, preview verdict rows | Validates the draft, shows its diff and affected scope, runs a comparison against available recorded activity, and drills into each result. **Retry validation** repeats a failed validation request. A policy needs an earlier saved revision and relevant records for replay results. |
+| **Policies** · **Encryption Policy**, **Add destination rule**, **Remove rule**, **Clear destination TLS rules** | Defines exact gateway destinations, minimum TLS versions, and upstream client certificate requirements. Remove changes one draft rule. Clear removes all destination TLS rules from the draft. Publish a revision to apply the change. |
 | **Policies** · **Canary**, collector checkboxes, **Clear canary selection**, **Deploy canary**, **Publish revision** | Selects the collectors that receive the candidate. Publish without a canary only after reviewing the intended target scope. Confirm dialogs show the requested revision and impact before the change is submitted. |
 | **Policies** · **Promote to all collectors**, **Roll back**, revision history, **Compare revisions**, **Compare with previous**, **View latest revision**, **Edit latest revision**, revision downloads | Promotes a verified candidate, restores prior settings in a new revision, or opens previous immutable revisions and their exports. Use Compare to see changed settings. |
 | **Policy as code** · source settings, staged candidate, **Review changes**, publish or reject candidate | Identifies an approved policy source, examines the proposed change and its provenance, and accepts or rejects the candidate. Git-managed profiles have a separate review path. |
