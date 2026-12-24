@@ -137,6 +137,14 @@ For executable-specific assignment, bind to the verified executable identity and
 
 ![Enroll and Assign for a Kubernetes node with Kubernetes workload selected](docs/user-guide/evidence/current-enrollment-kubernetes.png)
 
+### Verify discovery of an AI agent running in a Pod
+
+1. In a namespace enabled for inventory, run your agent in a test Pod with the label `ai-agent: "true"` under the Pod's `metadata.labels`. For a Deployment or other workload controller, put the label on its Pod template so replacements inherit it.
+2. Open **Hosts**, find the Kubernetes node, and choose **Enroll workloads**. In the Kubernetes inventory set **Show workloads** to **AI-labeled workloads** and find the Pod by namespace and name. This filter uses the Pod label. Use **All workloads** to look for an unlabeled Pod.
+3. Read **Coverage** and **Applied policy** on that row. The covered-container count and applied revision show what the collector has reported. If the Pod is listed with zero containers covered, check the node's enrollment settings and use the assignment workflow below if needed.
+
+In the lab, the Pod `default/demo-codex-agent` ran the Codex CLI as its main process. The collector reported one of one running containers covered at policy revision 3.
+
 ### Apply a policy to a running workload
 
 1. Start a disposable workload in an enabled namespace. Record names, UIDs, and restart counts:
@@ -145,7 +153,7 @@ For executable-specific assignment, bind to the verified executable identity and
    kubectl -n guardrail-lab get pods -o custom-columns='NAME:.metadata.name,UID:.metadata.uid,RESTARTS:.status.containerStatuses[*].restartCount'
    ```
 
-2. Select the running Pod and click **Select workload**. Choose a saved profile and pick a target.
+2. Find the running Pod in the Kubernetes inventory and click **Select workload**. In **Configure assignment**, confirm the namespace and name under **Enroll in place**. Use **Clear selection** to choose a different Pod. This clears the selected target. To remove a published assignment, use its remove action and publish that change.
 
    | Target | Effect and check |
    | --- | --- |
@@ -156,10 +164,12 @@ For executable-specific assignment, bind to the verified executable identity and
    | Job | Select the verified Job owner. For a short-lived Job needing startup protection, publish the assignment before starting it. |
    | CronJob | Select the verified CronJob owner. Inspect an actual scheduled Job and its Pods. A separately created Job must have the expected verified owner chain to inherit the assignment. |
 
-3. Use **Review assignment**. Check the matched Pods, nodes, overrides, and reported profile. Choose **Monitor** first if you want would-block evidence.
+3. Choose a saved **Policy profile**. New in-place selections start with **Monitor · record would-block decisions** under **Rollout mode**. Choose **Use the policy’s configured modes** to apply the profile’s modes. Click **Review assignment** to stage and review the change. Check the matched Pods, nodes, overrides, and reported profile.
 4. Use the prepared-collectors scope when publishing across matching nodes in the same cluster, host group, and default policy. Grant access to the cluster identity and enable inventory on each participating collector. Check Pod-specific overrides separately.
-5. Publish the assignment. Verify the applied policy and the count of covered containers. Repeat the `kubectl` query and compare UID and restart count for the existing Pod. Exercise one harmless permitted action and one expected denial after applying Enforce.
+5. Use **Back to editing** if you need to make another change. **Review pending changes** reopens the review, and **Discard local edits** drops the draft. Click **Publish assignments** when ready. Wait for **Acknowledged by collector**, then verify the applied policy and covered-container count. Repeat the `kubectl` query and compare UID and restart count for the existing Pod. Exercise one harmless permitted action and one expected denial after applying Enforce.
 6. Optionally add the `ai-agent: "true"` label for label-driven enrollment in an enabled namespace. Add it to the Pod template for replacements. Explicit in-place assignments can enroll eligible unlabeled Pods. Coverage begins after installation of the policy.
+
+![Current Kubernetes assignment editor with the selected Pod, Clear selection, rollout mode, and policy profile](docs/user-guide/evidence/current-kubernetes-assignment-editor.png)
 
 ### Choose between running-Pod and startup coverage
 
@@ -572,7 +582,8 @@ Use this section while the console is open. Controls appear according to the ses
 | **Manual enrollment** · **Preview**, **Monitor processes**, **Recent history**, **Remove** or **Revoke** | Validates the requested PID scope, submits the enrollment, or removes a selected existing entry. Recent history distinguishes completed and failed requests. Protection follows the applied policy modes. |
 | **Manual UID** · **Reload UID list**, **Save UID list** | Reloads collector-specific UIDs or submits the updated list for the selected collector. |
 | **Kubernetes workload inventory** · **Show workloads**, **Namespace labels**, **Pod labels**, **Enroll by label**, **Enroll replacement Pods**, **Copy Pod template patch** | Filters inventory, explains the label path and copies example template YAML. Filters change the displayed Pods. Publishing an assignment changes coverage. |
-| **Managed assignments** · **Configure systemd enrollment**, **Configure Kubernetes enrollment**, **Select workload**, **Clear selection**, **Review assignment**, **Review pending changes**, **Publish assignments** | Opens profile enrollment settings, picks the reported identity, reviews scope and overrides, or publishes an assignment draft. Select **This Pod** to bind to one UID. Select a controller to match its verified owner chain. |
+| **Managed assignments** · **Configure systemd enrollment**, **Configure Kubernetes enrollment**, **Select workload**, **Clear selection** | Opens profile enrollment settings, selects a reported workload for in-place enrollment, or clears the selected Pod from the editor. Select **This Pod** to bind to one UID. Select a controller to match its verified owner chain. |
+| **Managed assignments** · **Review assignment**, **Back to editing**, **Review pending changes**, **Discard local edits**, **Publish assignments** | Stages the current change, returns to editing, reopens the review for a draft, discards unpublished edits, or publishes the staged changes for the collector to apply. |
 
 ### Monitor screens
 
@@ -593,7 +604,7 @@ Use this section while the console is open. Controls appear according to the ses
 | Screen and controls | What the controls do |
 | --- | --- |
 | **Incidents** · **Live denials**, **Monitor impact**, **Signed receipts** | Switches to recent decisions, live would-deny aggregates, or trusted signed evidence. |
-| **Incident triage** · search and outcome filters, **New since rollout**, **Investigate** | Narrows the current incident queue and opens a group. Blocked, would-deny and categorical findings are distinct outcomes. |
+| **Incident triage** · search and outcome filters, **New since rollout**, **Clear filters**, **Investigate** | Narrows the current incident queue, clears active filters, or opens a group. Blocked, would-deny and categorical findings are distinct outcomes. |
 | **Investigation** · **Process tree**, **Signed receipt**, **Copy incident link**, **Incident details** | Opens recorded ancestry, original signed evidence, a shareable link or expanded incident context. |
 | **Investigation timeline** · source filter, time window, **Refresh traces**, decision row, **Open event** | Selects evidence type or time range, reloads linked spans, opens Decision Inspector, or jumps to the exact signed event. |
 | **Decision Inspector** · **Close Decision Inspector**, share control, receipt link | Closes the panel without leaving the timeline, shares the exact decision, or opens the signed receipt when present. |
@@ -603,7 +614,7 @@ Use this section while the console is open. Controls appear according to the ses
 | **Receipt suggestions** · **Needs review**, **Observed activity**, **Same workload**, **Draft network rule**, download draft | Switches between would-deny and observed items, correlates available recordings, or creates a reviewable suggestion. Publish a rule separately after reviewing scope. |
 | **Agent Runs** · run row, event filters, **Only show findings**, decisions, **Behavior drift**, **Delegated identity**, **Sensitive data movement** | Opens a run, filters the timeline, inspects the exact decision, or opens the evidence views for baseline differences, delegation and sensitive labels. Database and retrieval events appear when reported. |
 | **CI Runs** · **Search**, grouped rows, **Load older receipts**, **Open step receipt** | Finds repository or workflow context, expands run attempts, jobs and steps, and opens their signed evidence. |
-| **Compare** · **Workloads**, **Policy revisions**, left/right selectors, **Open workload**, **Load revision** | Compares two reported workloads or two saved revisions. Opens the original workload or loads the selected revision for comparison. |
+| **Compare** · **Workloads**, **Policy revisions**, left/right selectors, **Show differences only**, **Open workload**, **Load revision** | Compares two reported workloads or two saved revisions. Use **Show differences only** to hide matching rows. Open the original workload or load the selected revision for comparison. |
 | **Saved views** · named view and **Remove …** | Restores a saved report filter or removes that browser-local view. |
 
 ### Manage and Settings screens
