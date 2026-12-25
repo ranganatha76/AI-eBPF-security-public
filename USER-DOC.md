@@ -198,6 +198,14 @@ In the lab, the Pod `default/demo-codex-agent` ran the Codex CLI as its main pro
 
 ![Kubernetes Pods with the collector selector and an offline collector's reported state](docs/user-guide/evidence/current-kubernetes-pods.png)
 
+### Review Kubernetes audit findings
+
+Open **Incidents → Kubernetes audit**. Use **Cluster**, **Detector**, and **Namespace** to narrow the list. Each row shows the actor, any impersonated identity, resource, API outcome, and audit ID. **Related Pod receipt** opens signed runtime evidence for the same Pod when available. The outcome describes the Kubernetes API request. For Pod exec, command output and exit status are outside this view.
+
+Fleet administrators use **Configure audit intake** to enable the detectors, limit Pod exec to selected namespaces, and enter expected exec identities. **Save settings** keeps the current credential. **Issue intake token** or **Rotate intake token** displays a new credential once for the webhook client. **Revoke intake token** stops delivery while leaving retained findings available.
+
+
+
 ## 5. Configure runtime policy
 
 ### Understand Off, Monitor, and Enforce
@@ -308,6 +316,8 @@ Under **Policies → Rules → Runtime Findings → Detection catalog**, expand 
 Use **Suppress exact match** for expected activity. Enter the detector, scope, original recorded action and exact target, a reason, and an expiry with a time zone. After expiry, matching activity is eligible for new findings. The signed receipt retains the muted match and suppression reason. Network, file, and executable enforcement continue according to their published policies.
 
 Open **Impact Preview**, click **Preview impact**, and expand **Detector matches** to compare the proposed tuning with signed matches from sampled runs. Review the reported capture gaps. The preview can evaluate retained matches from a detector tuned Off, while a recording made with Runtime Findings entirely Off may have no detector evidence to compare.
+
+For **Container boundary violations**, keep **Runtime findings** set to **Monitor** on the Kubernetes workload’s applied policy. Open **Incidents → Runtime finding → Investigate** to see the Pod, reporting node, operation, target, and observed result. Use **Signed receipt** to review the triggering event. A namespace-handle open reports the permission check. A runtime socket finding identifies a recognized destination path and the connect result.
 
 For persistence changes, set **Runtime findings** to **Monitor**. If an enrolled process or Pod writes to a covered systemd unit, cron file, or SSH authorized keys file, open **Incidents → Runtime finding → Investigate**. The signed trigger shows the process and path. Use separate evidence to establish whether the new configuration ran or was used.
 
@@ -565,7 +575,7 @@ Check the applied revision before each probe. Record the workload and collector 
 | Files and parent/child decisions | Allowed peer access works; protected read or mutation is blocked. Signed event names the attempting process, and recorded ancestry identifies the child when available. | file test source, process-history test source. Capture each operation and a blocked child’s tree in target lab. |
 | Execute, privilege change, and memory isolation | Compare allowed and disallowed executable, host-root transition, and supported new memory request using separate enrollments. | Receipt test source. Capture separate allowed, Monitor, and Enforce outcomes in target lab. |
 | Network egress, DNS, HTTPS, sensitivity, TLS, and accelerator controls | Confirm allowed and denied endpoints, resolver observation, host verification, sensitivity rule, redacted pattern, or device signal on supported paths. | DNS test source, sensitive movement test source, gateway test source, accelerator tracker test source. Capture exact verdicts in your lab and qualify actual accelerator hardware. |
-| Runtime findings | Review the 16 supported scenarios in section 5 and inspect their signal and evidence source. | Repeatable Linux demo. Capture each remaining finding in the target lab or adapter fixture. |
+| Runtime findings | Review the 17 supported scenarios in section 5 and inspect their signal and evidence source. | Repeatable Linux demo. Capture each remaining finding in the target lab or adapter fixture. |
 | Model provider, HTTP MCP target, Jira and Confluence rules, and argument constraints | Correct provider, model, server, tool, or action passes. An unapproved tuple or argument blocks in Enforce. | Gateway test source and tool scope test source. Capture approvals and blocks with your configured targets. |
 | One-time approvals, limits, and content protection | Unapproved call is held. Exact approved retry consumes authorization once. Limits and supported content policies produce matching gateway outcomes. | Limits test source and content protection test source. Capture actual limited or redacted gateway decisions in the target lab. |
 | Run timeline, drift, delegated identity, and database/RAG | Correlate available event sources, use findings-only view, compare earlier runs, and inspect declared identity changes and reported queries or retrieval. | Drift test source, delegation test source, data evidence test source. Capture completed run screenshots with the configured telemetry. |
