@@ -434,8 +434,10 @@ For **MCP argument scopes**, **Approved values** lists the exact values accepted
 
 ### Investigate an incident and create a case
 
+On the **Dashboard**, choose **Last 24 hours** or **Last 7 days**. The chart and recent incident panels use that window. Open a chart outcome or **View All** to keep the time window in incident triage. In **Fleet Health**, the **Rollout errors** and **Offline** filters open the corresponding host lists.
+
 1. Open **Investigate → Incidents**, filter by rule, workload, outcome, or rollout, and select **Investigate**. Use **Live denials** for recent collector reports and **Monitor impact** for would-block activity.
-2. Review the attempted action, affected resource, outcome, and reason. Expand **Process tree** to see the enrolled root and attempting subprocess where available. Use the **Investigation timeline** for nearby evidence and **Signed receipt** for the original artifact.
+2. Review the attempted action, affected resource, outcome, and reason. Open **Process tree** to review the recorded path from the enrolled root to the event process in the process workspace. Select a process to see its PID and recorded parent, or use **Select event process** to return to the event details. **Open signed event** opens the exact entry in the receipt. Use the **Investigation timeline** for nearby evidence and **Signed receipt** for the original artifact. **Affected workload and related incidents** opens the reporting host or recorded Pod when available and lists other incident groups for the same recorded workload.
 3. Copy the incident or decision link for authorized colleagues. Confirm it opens the exact item in the same console. Use the triage controls, disposition, or handoff tools when available. Preserve the selected action or time range in the handoff.
 4. Choose **Create case** when the incident requires tracked remediation. Add an owner, a remediation plan, and a status. Move the case to **Awaiting verification** with the exact target policy and revision.
 5. Deploy the fix. Collect a completed signed receipt from a run started after the plan was recorded, with the same applicable workload identity and expected revision. Choose **Verify deployment** with the receipt ID.
