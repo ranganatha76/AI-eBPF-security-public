@@ -333,6 +333,20 @@ For persistence changes, set **Runtime findings** to **Monitor**. If an enrolled
 
 For **Security tampering**, open the finding in **Incidents** to review the process, collector target, and observed result. A signal permission check describes what the kernel allowed or denied. A later collector outage appears separately in **Fleet Health**, where nearby verified tampering evidence is linked when available.
 
+### MITRE ATT&CK tags
+
+Open **Incidents → Investigate** or **Signed receipt → Findings** to see applicable tags. Pod exec tags appear in **Incidents → Kubernetes audit**.
+
+Supported findings show a **MITRE ATT&CK** technique tag based on the recorded behavior. The tag describes the technique associated with the observation. Evidence outcomes still describe what Guardrail or the Kubernetes API observed.
+
+| Finding | Behavior and ATT&CK technique |
+| --- | --- |
+| Persistence configuration changes | Covered systemd service changes [T1543.002](https://attack.mitre.org/techniques/T1543/002/), systemd timers [T1053.006](https://attack.mitre.org/techniques/T1053/006/), cron [T1053.003](https://attack.mitre.org/techniques/T1053/003/), and SSH authorized keys [T1098.004](https://attack.mitre.org/techniques/T1098/004/). |
+| Security tampering | Covered Guardrail collector signal or protected file operations [T1685](https://attack.mitre.org/techniques/T1685/). |
+| Container boundary violations | Covered host namespace, mount, or runtime socket behavior consistent with an escape attempt [T1611](https://attack.mitre.org/techniques/T1611/). |
+| Kubernetes audit findings | Pod exec that matches the audit detector [T1609](https://attack.mitre.org/techniques/T1609/). Privileged workload and RBAC findings currently have no technique tag. |
+| Unusual internal network activity | Scanning-like connection bursts [T1046](https://attack.mitre.org/techniques/T1046/). A newly observed path or repeated denials alone have no tag. |
+
 | Finding scenario | Safe acceptance input and expected signal |
 | --- | --- |
 | SSRF or metadata access | Run the built-in signed network incident demo. An approved loopback request succeeds, then the denied lab port produces a signed network decision that the demo verifies. Test metadata indicators with synthetic evidence or an isolated fixture. |
