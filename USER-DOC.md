@@ -45,10 +45,30 @@ Start at the Guardrail console URL your administrator provides. Use an Operator 
 | **Explore coverage** | Opens the public capability overview from the sign-in screen. |
 | **Search** or **Ctrl+K / ⌘K** | Opens console search. Search within the accessible fleet and open a matching item. |
 | **Host group scope** | Filters supported fleet lists to the selected group. Access to a record and write permissions still depend on your role. |
-| **Compact tables** | Toggles a denser table layout. |
-| **Sign out** | Ends the browser session. Sign in again with the authorized role to use controls restricted to another role. |
+| **Session menu → Compact tables** | Toggles a denser table layout. |
+| **Session menu → Sign out** | Ends the browser session. Sign in again with the role required for your task. |
+
+![Sign-in screen with the console token field empty](docs/user-guide/evidence/current-sign-in.png)
 
 ![Global search results for a lab collector and its policy](docs/user-guide/evidence/current-global-search.png)
+
+### Read the Dashboard
+
+**Dashboard** opens after sign-in. Use it to see what is connected, what needs attention, and where to start investigating. Screenshots throughout this guide show a lab fleet. The counts and available actions in your console depend on your role, scope, and collector reports.
+
+| Dashboard control | How to use it |
+| --- | --- |
+| **Total hosts** and **Healthy hosts** | Open the registered hosts or the healthy collector view. The total includes Linux hosts and Kubernetes nodes. Health reflects collector connectivity and reported rollout status. |
+| **Open incidents** | Opens the incident queue for tracked cases needing action. An incident group can appear in **Recent Incidents** before anyone creates a case. |
+| **Monitored workloads** | Opens the workload inventory. The card counts reported active workload roots. Use the workload’s **Coverage** tab to see which controls apply. |
+| **Last 24 hours** or **Last 7 days** | Changes the chart, Recent Incidents, and Runtime Findings window. **View exact counts** shows the chart buckets. Select a legend item to open the incident queue filtered to that outcome. |
+| **Recent Incidents** and **Runtime Findings** | Read **Severity** for priority and **Outcome** for what Guardrail did or observed. **Investigate** opens one incident group. **View all findings** opens triage with the runtime finding filter and the selected time window. |
+| **Recent Activity** | Shows recorded administrative changes when your role permits audit access. **View All** opens the Audit trail. |
+| **Bell → Needs attention** | Goes to the Dashboard queues for approvals, cases, risks, stale collectors, or failed rollouts. Choose a queue and open the specific item. |
+
+![Dashboard showing fleet counts, the security chart, and collector health](docs/user-guide/evidence/current-dashboard.png)
+
+![Dashboard showing Recent Incidents and Runtime Findings with severity and investigation actions](docs/user-guide/evidence/current-dashboard-findings.png)
 
 ### Start with your first workload
 
@@ -74,6 +94,10 @@ An item marked complete reflects the corresponding report. A connected host and 
 
 ![Current policy editor with Scope, Rules, Impact Preview and Canary](docs/user-guide/evidence/current-policy-scope.png)
 
+Use **Go to rule section** to jump to a control or use **Previous** and **Next** to review the sections in order. Draft edits remain in the editor while you switch sections. The **Policies** list shows saved profiles. Open the profile row to review its settings and attachments.
+
+![Policies inventory showing saved profiles and controls for opening or creating a policy](docs/user-guide/evidence/current-policy-inventory.png)
+
 ### Add a Linux host
 
 1. Open **Setup → Add Host**. Enter a host IP or CIDR range and the SSH port. Select **Check SSH reachability**.
@@ -82,7 +106,9 @@ An item marked complete reflects the corresponding report. A connected host and 
 4. Wait for **Ready** in **Installation progress**. The collector has checked in and applied policy. Choose **Enroll workloads** to open optional enrollment or **View rollout** to review the reported revision.
 5. To remove a Linux collector, open **Hosts → Remove host** and choose the SSH uninstall workflow. Verify removal in **Hosts**. **Revoke registration only** revokes the credential and leaves the collector service on the host.
 
-![Completed Linux SSH installation](docs/user-guide/evidence/current-add-infrastructure-linux-ready.png)
+![Add Host showing the Linux SSH reachability form and Kubernetes setup option](docs/user-guide/evidence/current-add-linux-host.png)
+
+![Hosts inventory showing registered Linux hosts and Kubernetes nodes](docs/user-guide/evidence/current-hosts.png)
 
 ### Set up K3s automatically
 
@@ -93,7 +119,7 @@ An item marked complete reflects the corresponding report. A connected host and 
 
 The customer control plane supplies the collector image for AMD64 and ARM64 nodes. Guardrail creates the pull credential during setup. Each Kubernetes node needs trusted HTTPS access to the control plane.
 
-![Automatic setup showing a ready K3s worker and a skipped control-plane node](docs/user-guide/evidence/current-automatic-k3s-rollout.png)
+![Add Host with automatic Kubernetes protection selected and a K3s server address field](docs/user-guide/evidence/current-automatic-k3s-setup.png)
 
 ### Connect via Kubernetes API
 
@@ -105,6 +131,7 @@ The customer control plane supplies the collector image for AMD64 and ARM64 node
 
 ![The information dialog for the Kubernetes API option under Advanced setup](docs/user-guide/evidence/current-advanced-kubernetes-api-help.png)
 
+![Advanced setup showing the Kubernetes API connection form](docs/user-guide/evidence/current-add-kubernetes-cluster.png)
 
 ### Set up receipt trust and delivery
 
@@ -118,7 +145,7 @@ The customer control plane supplies the collector image for AMD64 and ARM64 node
 
 **Enrollment** selects the activity to cover. **Policy assignment** selects the rules. **Applied revision** and the workload's **Coverage** show what the collector reported.
 
-1. Open **Setup → Guided setup** for the guided checks, or open **Enroll & Assign**, select the Linux collector, then select **Enroll a workload**.
+1. Open **Setup → Guided setup** for the guided checks, or open **Enroll & Assign**. In **Hosts and enrolled workloads**, select a **Linux host** row. Use **Manage enrollment and assignments** to jump to the controls, then select **Enroll a workload**.
 2. Select the method that fits the workflow and follow its verification step below.
 3. Use **Assign a policy** to review a workload-specific profile or use the collector's default where appropriate. Confirm the applied revision on the workload before testing.
 4. In **Monitor → Workloads**, open **Overview**, **Runs**, **Access**, and **Coverage**. Check the observation time and whether the active mode is discovered, monitoring, or enforcing.
@@ -131,7 +158,9 @@ The customer control plane supplies the collector image for AMD64 and ARM64 node
 | Managed systemd | Configure the collector's managed cgroup root and deploy a dedicated non-root service in the configured slice. Start the service using the managed service setup. Verify the unit, active PID, applied profile, and coverage under **Managed systemd services**. Use the startup gate when protection must be confirmed before starting. |
 | Startup launcher or Python SDK | Use the documented startup launcher or SDK and application evidence when the app needs to enroll at launch or report application telemetry. These paths use the collector socket and an authorized workload identity. Check receipt creation and scope after the run. |
 
-![Enroll and Assign for a Linux host with AI workload, Manual workload and systemd service](docs/user-guide/evidence/current-enrollment-linux.png)
+![Enroll and Assign showing a selected Linux host and the link to its enrollment controls](docs/user-guide/evidence/current-enrollment-linux.png)
+
+![Linux enrollment controls showing workload type, PID and UID selection](docs/user-guide/evidence/current-linux-enrollment-controls.png)
 
 For executable-specific assignment, bind to the verified executable identity and inspect the reported applied workload profile. A network-only binding limits egress for the selected scope. A full profile can apply other enabled rules. Confirm precedence on the workload before promoting a change. Workload profile assignment
 
@@ -182,7 +211,7 @@ In the lab, the Pod `default/demo-codex-agent` ran the Codex CLI as its main pro
 5. Use **Back to editing** if you need to make another change. **Review pending changes** reopens the review, and **Discard local edits** drops the draft. Click **Publish assignments** when ready. Wait for **Acknowledged by collector**, then verify the applied policy and covered-container count. Repeat the `kubectl` query and compare UID and restart count for the existing Pod. Exercise one harmless permitted action and one expected denial after applying Enforce.
 6. Optionally add the `ai-agent: "true"` label for label-driven enrollment in an enabled namespace. Add it to the Pod template for replacements. Explicit in-place assignments can enroll eligible unlabeled Pods. Coverage begins after installation of the policy.
 
-![Current Kubernetes assignment editor with the selected Pod, Clear selection, rollout mode, and policy profile](docs/user-guide/evidence/current-kubernetes-assignment-editor.png)
+![Kubernetes assignment editor showing the reported revision, workload selectors, and assignment form](docs/user-guide/evidence/current-kubernetes-assignment-editor.png)
 
 ### Choose between running-Pod and startup coverage
 
@@ -196,9 +225,11 @@ In the lab, the Pod `default/demo-codex-agent` ran the Codex CLI as its main pro
 
 #### Kubernetes workload inventory
 
-![Kubernetes Pods with the collector selector and an offline collector's reported state](docs/user-guide/evidence/current-kubernetes-pods.png)
+![Kubernetes Pods with the collector selector and live inventory status](docs/user-guide/evidence/current-kubernetes-pods.png)
 
 ### Review Kubernetes audit findings
+
+![Kubernetes audit screen for reviewing API activity](docs/user-guide/evidence/current-kubernetes-audit.png)
 
 Open **Incidents → Kubernetes audit**. Use **Cluster**, **Detector**, and **Namespace** to narrow the list. Each row shows the actor, any impersonated identity, resource, API outcome, and audit ID. **Related Pod receipt** opens signed runtime evidence for the same Pod when available. The outcome describes the Kubernetes API request. For Pod exec, command output and exit status are outside this view.
 
@@ -295,9 +326,7 @@ For multiple destinations, open **Advanced JSON** and paste a JSON array or sele
 
 ![Encryption Policy Advanced JSON with two example destination rules](docs/user-guide/evidence/current-encryption-policy-json.png)
 
-The signed decision below came from a Lima test. The gateway negotiated TLS 1.3, but the destination did not request a client certificate. Since the rule required one in Enforce mode, the gateway held the HTTP request. The simulated bank received zero requests in this case. The test used a standalone Linux collector, so the policy revision is unreported.
-
-![Decision Inspector shows a signed block because the gateway did not present a client certificate](docs/user-guide/evidence/current-encryption-policy-block.png)
+In a Lima qualification run, the gateway negotiated TLS 1.3 but the destination requested no client certificate. The Enforce rule required a client certificate, so the gateway blocked the request and the simulated bank received zero requests. Reproduce with your lab route and use the signed decision to confirm the gateway’s reason. Gateway TLS qualification
 
 ### Accelerators and runtime findings
 
@@ -311,11 +340,19 @@ Under **Workloads → Runs → Behavior drift**, look for **Executable path** an
 
 **Correlated incident** shows signed events in recorded order. For **Execution followed by unusual egress**, Guardrail links a write, execution of the same file, and a new or policy-denied destination attempted by that process or a descendant recorded after launch. The connection must follow within 10 seconds. The combined rule has High severity because an unusual network action followed execution. Open any **Signed event** to review its source. A connection attempt cannot establish data delivery.
 
-Under **Policies → Rules → Runtime Findings → Detection catalog**, expand **Detector prerequisites** to see which observations each detector needs. Add a tuning rule to select **Monitor** or **Off** for the profile, a Kubernetes namespace, or an exact workload binding. To tune a host group, assign a dedicated profile to that group’s collectors. Use the workload’s existing binding, such as `systemd:worker.service` or `kubernetes:payments/worker-abc`.
+#### Tune runtime detections
+
+1. Open **Policies → Rules → Runtime findings** and set the mode to **Monitor**. The **Detection catalog** lists the 24 configurable detectors and the evidence each one needs. Expand **Detector prerequisites** to see the required evidence by detector.
+2. Select **Add tuning rule**. Choose the detector and set **Mode** to **Monitor**, **Off**, or **Suppress exact match**. Choose a profile-wide scope, a Kubernetes namespace, or an exact workload binding. Use the workload’s existing binding, such as `systemd:worker.service` or `kubernetes:payments/worker-abc`. To tune a host group, assign a dedicated profile to that group’s collectors.
+3. Select **Save tuning rule** to add the rule to the draft. Use **Edit** to change a rule, the remove button to delete it from the draft, or **Cancel** to close the form. With Runtime findings in **Monitor** and no tuning rules, detectors use their defaults wherever their prerequisites are met.
+4. Open **Impact Preview**, select **Preview impact**, and expand **Detector matches** to compare the draft against signed matches from sampled runs. Review capture gaps. The preview can evaluate retained matches from a detector tuned Off when the recording includes the evidence. With Runtime findings entirely Off, a recording may contain no detector evidence to replay.
+5. Publish the revision, confirm it is applied on the target in **Deployments**, then review a fresh receipt in **Incidents → Signed receipts**.
 
 Use **Suppress exact match** for expected activity. Enter the detector, scope, original recorded action and exact target, a reason, and an expiry with a time zone. After expiry, matching activity is eligible for new findings. The signed receipt retains the muted match and suppression reason. Network, file, and executable enforcement continue according to their published policies.
 
-Open **Impact Preview**, click **Preview impact**, and expand **Detector matches** to compare the proposed tuning with signed matches from sampled runs. Review the reported capture gaps. The preview can evaluate retained matches from a detector tuned Off, while a recording made with Runtime Findings entirely Off may have no detector evidence to compare.
+![Detection catalog with a row for each detector and its required evidence](docs/user-guide/evidence/current-detection-catalog.png)
+
+![Add tuning rule form with detector, mode, and scope](docs/user-guide/evidence/current-detector-tuning.png)
 
 For **Container boundary violations**, keep **Runtime findings** set to **Monitor** on the Kubernetes workload’s applied policy. Open **Incidents → Runtime finding → Investigate** to see the Pod, reporting node, operation, target, and observed result. Use **Signed receipt** to review the triggering event. A namespace-handle open reports the permission check. A runtime socket finding identifies a recognized destination path and the connect result.
 
@@ -333,7 +370,7 @@ For persistence changes, set **Runtime findings** to **Monitor**. If an enrolled
 
 For **Security tampering**, open the finding in **Incidents** to review the process, collector target, and observed result. A signal permission check describes what the kernel allowed or denied. A later collector outage appears separately in **Fleet Health**, where nearby verified tampering evidence is linked when available.
 
-### MITRE ATT&CK tags
+#### MITRE ATT&CK tags
 
 Open **Incidents → Investigate** or **Signed receipt → Findings** to see applicable tags. Pod exec tags appear in **Incidents → Kubernetes audit**.
 
@@ -398,6 +435,8 @@ For **MCP argument scopes**, **Approved values** lists the exact values accepted
 5. Promote when the canary results match expectations. On a regression, choose the earlier revision for rollback and confirm the restored policy becomes applied. Run the same checks after rollback.
 6. For **Policy as code**, use a configured approved source and submit the staged policy change with its provenance, review required validation and scope, and publish or reject it. Export a revision when supplying files for standalone Linux deployment. Policy as code
 
+![Impact Preview stage of the policy editor](docs/user-guide/evidence/current-policy-impact-preview.png)
+
 ### Quarantine and scoped exceptions
 
 1. For an eligible non-root systemd workload or a supported discovered agent in a dedicated, root-controlled cgroup, open its workload page and choose **Quarantine workload**. Enter why and confirm.
@@ -411,9 +450,7 @@ For **MCP argument scopes**, **Approved values** lists the exact values accepted
 2. Check the requester, target server, tool, arguments, policy revision and expiry. Use **Approve once** or **Reject**, review the confirmation, then submit the decision.
 3. Use **History → View history** to review the recorded disposition, reviewer and consumption or expiry where reported. **Close details** collapses the row. A session without the required role shows how to obtain access.
 
-![Action Approvals in an Approver session showing the history of example MCP requests](docs/user-guide/evidence/current-action-approvals.png)
-
-![Action Approvals showing why a session without the Approver role cannot decide requests](docs/user-guide/evidence/current-approvals-role.png)
+![Action Approvals explaining which role is required to review or decide requests](docs/user-guide/evidence/current-action-approvals.png)
 
 ## 8. Investigate runs, decisions, and signed evidence
 
@@ -426,11 +463,9 @@ For **MCP argument scopes**, **Approved values** lists the exact values accepted
 5. For **Behavior drift**, collect at least two eligible verified baselines and a subsequent run for the same scope, signer, and registered collector. In the new run, check flags for previously unseen tools, commands, destinations, identities, or sensitive access. Compare observed and blocked attempts separately.
 6. For **Database queries** and **RAG retrieval**, supply SDK metadata or supported OpenTelemetry span attributes. Record opaque query, table, index, collection, or document references and classification labels. Match SDK and trace evidence using trace and span IDs where available. Instrumentation steps
 
-#### Workload details and runs
+If **Runs** is empty, check the selected collector and workload identity. Review **Run checkpoints** for active work and **Completed runs** after the recording seals and arrives. A signed checkpoint can give you an earlier view while the workload is running. [Verify the signed record](#verify-the-signed-record)
 
-![Workload details with Overview, Runs, Access, and Coverage](docs/user-guide/evidence/current-workload-details.png)
-
-![Agent runs showing Completed runs and Run checkpoints for the selected workload](docs/user-guide/evidence/current-agent-runs.png)
+![Execution timeline for a signed lab run showing event filters, Only show findings, and Open signed receipt](docs/user-guide/evidence/current-agent-runs.png)
 
 ### Investigate an incident and create a case
 
@@ -443,11 +478,19 @@ On the **Dashboard**, choose **Last 24 hours** or **Last 7 days**. The chart and
 5. Deploy the fix. Collect a completed signed receipt from a run started after the plan was recorded, with the same applicable workload identity and expected revision. Choose **Verify deployment** with the receipt ID.
 6. Verify the case displays the deployment proof. For a fix that must change behavior, rerun the same test action and inspect the new verdict. Export the case or reopen it when a recurrence needs review.
 
+The rule supplies the default severity where available. **Unreported** means no severity was supplied for that group. A permitted Operator can select **Edit severity**, choose an override, give a **Reason for change**, and select **Save severity**. Choose **Use rule default** with a reason to clear an override. An override changes triage priority. The signed event and its original outcome remain the evidence. **Previous** and **Next** in a split investigation browse the visible results in the current queue.
+
 #### Incident investigation
 
 ![Incident triage with search, outcome filters, and investigation controls](docs/user-guide/evidence/current-incidents.png)
 
-![Protected-file incident showing the kernel block and process information](docs/user-guide/evidence/current-incident-investigation.png)
+![Incident investigation showing the recorded event, severity, outcome, and evidence actions](docs/user-guide/evidence/current-incident-investigation.png)
+
+The lab receipt below recorded three processes in the selected event’s path. The highlighted `sh` process is the event actor, with `git` recorded as its parent. Select another node to inspect its identity. Use **Select event process** to return to the actor, then **Open signed event** to inspect event #32 in its receipt. When the tree shows **Ancestry unavailable**, use the event attribution and receipt to see what was recorded for the selected event.
+
+![Live Process tree showing the enrolled root, git parent, sh event process, and signed event action](docs/user-guide/evidence/current-process-tree.png)
+
+![Incident case workspace showing tracked remediation fields](docs/user-guide/evidence/current-incident-case.png)
 
 ![Live denial feed with the lookback window and current empty state](docs/user-guide/evidence/current-live-denials.png)
 
@@ -471,7 +514,7 @@ On the **Dashboard**, choose **Last 24 hours** or **Last 7 days**. The chart and
 
 ![Verified receipt and its evidence timeline](docs/user-guide/evidence/current-signed-receipt.png)
 
-![Decision Inspector for a blocked file-open event with the attempted process and recorded rule](docs/user-guide/evidence/current-decision-inspector.png)
+![Decision Inspector opened from a signed runtime finding showing event attribution](docs/user-guide/evidence/current-decision-inspector.png)
 
 ## 9. Control CI dependencies and agent tooling
 
@@ -486,7 +529,18 @@ On the **Dashboard**, choose **Last 24 hours** or **Last 7 days**. The chart and
 
 ![Agent Tooling inventory with type, approval status, collector, and search filters](docs/user-guide/evidence/current-agent-tooling.png)
 
-![MCP tool change review showing approved and observed definition fingerprints](docs/user-guide/evidence/current-mcp-tool-comparison.png)
+![Register tooling form for selecting the collector, type, source, version, and owner](docs/user-guide/evidence/current-tooling-registration.png)
+
+![MCP tool changes screen with filters for reviewing observed definitions](docs/user-guide/evidence/current-mcp-tool-changes.png)
+
+### Prepare a workflow from the console
+
+1. As a fleet administrator, open **Investigate → CI Runs → Set up CI protection**. On the customer control plane, select **Connect GitHub** if an installation has not been configured. Use the authorized GitHub App ID, installation ID, and private PEM file supplied by your administrator. Restrict the installation to the repositories you intend to manage. GitHub App setup and permissions
+2. Select a repository, workflow, and job with explicit `self-hosted` and `Linux` runner labels. Select the eligible shell `run` steps. For npm routing, use **Manage → Package Guard → Set up Package Guard** and select the npm install step once a trusted HTTPS package proxy is configured.
+3. Select **Preview workflow changes** and review the diff. Select **Create draft pull request**, then review and merge it in GitHub when ready. The runner needs a running Guardrail collector and an authorized non-root runner account.
+4. Run the updated workflow. Open **CI Runs** for signed step receipts and **Package Guard** for decisions reported by the proxy. To revert workflow setup, choose **Roll back a merged setup pull request**, enter its number and preview the rollback before creating the draft.
+
+![CI workflow setup showing the GitHub App prerequisite](docs/user-guide/evidence/current-ci-workflow-setup.png)
 
 ### Protect an agent-driven CI step
 
@@ -500,7 +554,7 @@ On the **Dashboard**, choose **Last 24 hours** or **Last 7 days**. The chart and
 3. Configure the runner's process, file, and network policies. Run a fixture workflow that reads a permitted file and attempts a protected lab action. Verify the wrapped step executes as planned and the expected policy verdict appears in its receipt.
 4. In **Investigate → CI Runs**, search by repository, commit, workflow, job, or step. Expand the correct run attempt, open signed step evidence, and confirm the runner-reported commit and workflow context. Each wrapped step scopes its own process tree. Protect other steps by configuring them individually. CI scope and configuration
 
-![CI Runs grouped by repository, workflow, attempt, job, and step](docs/user-guide/evidence/current-ci-runs.png)
+![CI Runs showing search and the initial state before signed CI receipts arrive](docs/user-guide/evidence/current-ci-runs.png)
 
 ### Guard public npm downloads
 
@@ -509,7 +563,9 @@ On the **Dashboard**, choose **Last 24 hours** or **Last 7 days**. The chart and
 3. Try an allowed version, a known-bad lab version, a recent version, and a version with unavailable publish time while age policy is enabled. Use a pinned tarball request for one case to confirm the proxy applies policy to downloads as well as metadata.
 4. Open **Manage → Package Guard**. Filter by package and outcome, and expand a decision to check version, reason, advisory, published time, minimum release age, and when the version meets it. Cached and preinstalled packages, local artifacts, Git URLs, and other registries need separate controls.
 
-![Package Guard showing package versions, block reasons, and the minimum release age](docs/user-guide/evidence/current-package-guard.png)
+![Package Guard showing the filters and initial state before the proxy reports decisions](docs/user-guide/evidence/current-package-guard.png)
+
+![Package Guard setup showing the proxy and workflow configuration entry point](docs/user-guide/evidence/current-package-guard-setup.png)
 
 ## 10. Operate the fleet
 
@@ -517,7 +573,7 @@ On the **Dashboard**, choose **Last 24 hours** or **Last 7 days**. The chart and
 
 | Screen | What to do |
 | --- | --- |
-| **Operations Overview** | Review expiring approvals in an eligible session, unassigned risks, cases awaiting verification, stale collectors, and failed rollouts. Use each row's link to open the exact incident, case, collector, or rollout. |
+| **Dashboard → Needs attention** | Review expiring approvals in an eligible session, unassigned risks, cases awaiting verification, stale collectors, and failed rollouts. Use each row's link to open the exact incident, case, collector, or rollout. |
 | **Fleet Health** | Filter by host group and Linux/Kubernetes collector. Expand a host and check report time, reported workload coverage, BPF map pressure and growth, ring and recorder queue drops, queued receipts, and age of oldest pending receipt. Recheck after the collector reports. Field definitions and scale tests |
 | **Coverage & risk** | Review discovered, monitored, and enforced workloads. Identify missing File, Network, or MCP coverage, stale reports, uncovered Kubernetes containers, and open risks. Filter **Unassigned risks**, **Stale collectors**, or **Awaiting verification**. Review owners and recommended actions, then **Export JSON** and open its evidence links. |
 | **Deployments** | Compare desired and applied revisions. Check startup readiness, coverage changes, rollback results, and whether current reports are fresh. Drill down into workload assignments for workload-specific rollouts. |
@@ -529,15 +585,23 @@ On the **Dashboard**, choose **Last 24 hours** or **Last 7 days**. The chart and
 
 #### Monitor views
 
-![Operations Overview showing fleet items that need attention](docs/user-guide/evidence/current-operations-overview.png)
+![Dashboard Needs attention queues showing fleet items to review](docs/user-guide/evidence/current-operations-overview.png)
 
 ![Fleet Health showing collector status and capacity summaries](docs/user-guide/evidence/current-fleet-health.png)
 
 ![Coverage and Risk showing quick filters, evidence links, and JSON export](docs/user-guide/evidence/current-coverage-risk.png)
 
+Select a risk title to open **Risk details** beside the report. Review **Severity**, **Outcome**, **Owner**, and **Recommended action**. **Open incident** and **Signed receipt** take you to the underlying evidence. Use **Go back** to return to the report and its active filters.
+
+![Coverage and Risk showing the selected risk and evidence details](docs/user-guide/evidence/current-coverage-risk-detail.png)
+
 #### Rollouts and investigation shortcuts
 
 ![Deployments showing rollout status and desired versus applied revision](docs/user-guide/evidence/current-deployments.png)
+
+In **Deployments**, select a collector name to open **Rollout details**. Compare **Desired** with **Applied**, then inspect readiness, coverage changes, and rollback status. Use **Open host** for diagnostics or **Workload assignments** to review the workload-specific configuration. Use **Go back** from the host to return to the same rollout and filters.
+
+![Deployments showing the rollout list and the selected collector’s details](docs/user-guide/evidence/current-deployment-detail.png)
 
 ![Compare with Workloads and Policy revisions selectors](docs/user-guide/evidence/current-compare.png)
 
@@ -629,7 +693,8 @@ Use this section while the console is open. Controls appear according to the ses
 | **Explore coverage**, **Security coverage**, **Sign in** | Opens the product coverage catalog, lists protections and their requirements, or returns to the sign-in form. |
 | **Console host group** | Changes the group filter for supported lists and search. **All accessible host groups** includes the groups permitted by the session. |
 | **Search** | Searches workload names, collectors, profiles, incidents, CI runs and signed receipts. Select a result to open it. The session determines what can be found. |
-| **Compact tables** | Toggles denser table spacing. |
+| **Go back**, **Refresh current view**, **Live** | Returns from a detail view, refreshes the current view, or shows the current console connection state. Individual collectors have their own check-in status. |
+| **View items that need attention**, **Session menu** | Opens the Dashboard attention queues or shows your session, **Compact tables**, **Settings** and **Sign out**. |
 | **Menu**, **Skip to content**, **Sign out** | Opens navigation on narrow screens, moves keyboard focus to the main content, or ends the session. |
 | **Copy investigation link**, **Copy run link**, **Copy decision link**, **Copy evidence link**, **Back to …** | Copies an exact console destination or returns to the originating screen. Share evidence with authorized users and open it at the same console origin. |
 
@@ -646,6 +711,7 @@ Use this section while the console is open. Controls appear according to the ses
 | **Policies** · **Monitor all enabled enforcement features**, **Return to enforcement** | Changes the applicable mode selectors in the draft. Inspect the scoped edit before publishing. See [Understand Off, Monitor, and Enforce](#understand-off-monitor-and-enforce). |
 | **Policies** · **Review changes**, **Continue to impact preview**, **Preview impact**, preview verdict rows | Validates the draft, shows its diff and affected scope, runs a comparison against available recorded activity, and drills into each result. **Retry validation** repeats a failed validation request. A policy needs an earlier saved revision and relevant records for replay results. |
 | **Policies** · **Encryption Policy**, **Add destination rule**, **Remove rule**, **Clear destination TLS rules** | Defines exact gateway destinations, minimum TLS versions, and upstream client certificate requirements. Remove changes one draft rule. Clear removes all destination TLS rules from the draft. Publish a revision to apply the change. |
+| **Policies** · **Detection catalog**, **Detector prerequisites**, **Add tuning rule**, **Save tuning rule** | Shows required evidence by detector and configures detector-specific mode or exact suppression in a draft revision. |
 | **Policies** · **Canary**, collector checkboxes, **Clear canary selection**, **Deploy canary**, **Publish revision** | Selects the collectors that receive the candidate. Publish without a canary only after reviewing the intended target scope. Confirm dialogs show the requested revision and impact before the change is submitted. |
 | **Policies** · **Promote to all collectors**, **Roll back**, revision history, **Compare revisions**, **Compare with previous**, **View latest revision**, **Edit latest revision**, revision downloads | Promotes a verified candidate, restores prior settings in a new revision, or opens previous immutable revisions and their exports. Use Compare to see changed settings. |
 | **Policy as code** · source settings, staged candidate, **Review changes**, publish or reject candidate | Identifies an approved policy source, examines the proposed change and its provenance, and accepts or rejects the candidate. Git-managed profiles have a separate review path. |
@@ -671,7 +737,7 @@ Use this section while the console is open. Controls appear according to the ses
 
 | Screen and controls | What the controls do |
 | --- | --- |
-| **Operations Overview** · **Refresh**, **Open approval**, **Open case**, **Open incident**, **Open collector**, **Open rollout** | Refreshes the fleet attention list or goes directly to an approval, case, risk, stale collector, or failed rollout. Approvals require an eligible session. |
+| **Dashboard → Needs attention** · **Refresh current view**, **Open approval**, **Open case**, **Open incident**, **Open collector**, **Open rollout** | Refreshes the fleet attention list or goes directly to an approval, case, risk, stale collector, or failed rollout. Approvals require an eligible session. |
 | **Fleet Health** · **Find collector**, platform and group filters, collector row, **Collector diagnostics**, **Deployment**, **Open node inventory**, page controls | Narrows the list, expands one collector's health and workloads, or opens its detailed evidence and rollout. Read check-in freshness with coverage. |
 | **Workloads** · **Refresh**, **Compare workloads**, **Enroll workload**, **Enrollment settings**, inventory filters | Updates workload inventory, opens comparison, starts enrollment or configures its default settings. Select **Discovered agents**, **Coverage**, **Manual enrollments**, **Managed systemd services**, **Kubernetes Pods**, or **Quarantines**. |
 | **Workload details** · **Overview**, **Runs**, **Access**, **Coverage**, **Host**, policy revision | Switches between summary, timelines, observed access and per-feature modes. Host and policy links open the matching report or revision. |
@@ -688,6 +754,8 @@ Use this section while the console is open. Controls appear according to the ses
 | **Incidents** · **Live denials**, **Monitor impact**, **Signed receipts** | Switches to recent decisions, live would-deny aggregates, or trusted signed evidence. |
 | **Incident triage** · search and outcome filters, **New since rollout**, **Clear filters**, **Investigate** | Narrows the current incident queue, clears active filters, or opens a group. Blocked, would-deny and categorical findings are distinct outcomes. |
 | **Investigation** · **Process tree**, **Signed receipt**, **Copy incident link**, **Incident details** | Opens recorded ancestry, original signed evidence, a shareable link or expanded incident context. |
+| **Process tree** · process node, **Select event process**, **Open signed event**, close button | Shows a process’s recorded PID and parent, returns to the event process, opens the exact receipt event, or returns to the investigation. The tree is built from recorded ancestry. **Ancestry unavailable** means the evidence lacks enough process context for a tree. |
+| **Investigation** · **Edit severity**, **Use rule default**, **Save severity**, **Previous**, **Next** | Records or clears a triage priority override with a reason, or browses visible results in the current queue. |
 | **Investigation timeline** · source filter, time window, **Refresh traces**, decision row, **Open event** | Selects evidence type or time range, reloads linked spans, opens Decision Inspector, or jumps to the exact signed event. |
 | **Decision Inspector** · **Close Decision Inspector**, share control, receipt link | Closes the panel without leaving the timeline, shares the exact decision, or opens the signed receipt when present. |
 | **Incident case** · **Create case**, **Save case**, **Reload case**, export, **Close incident case** | Records a case or edits its owner, status and remediation. Export saves the evidence report. Reload helps when a concurrent update changed the case. |
